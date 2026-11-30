@@ -81,6 +81,9 @@ public:
     // Guarda la pregunta con su verificación: si no está verificada, sin verificadores; los que no estén en la lista
     // de verificadores del banco se añaden.
     bool guardarPregunta(Pregunta &p);
+    // Varias, de una vez: en una sola transacción, mucho más rápido que de una en una (cada transacción espera al disco
+    // varias veces). Si alguna falla no guarda ninguna; a las que no tenían id se lo pone.
+    bool guardarPreguntas(QVector<Pregunta> &preguntas);
     bool borrarPregunta(int id);
 
     // Verificación de las preguntas por personas (ver Pregunta::verificada). Los verificadores del banco, por orden

@@ -15,6 +15,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTemporaryDir>
+#include <QtEndian>
 #include <QtTest>
 #include <functional>
 
@@ -66,6 +67,16 @@ bool cambiarJson(const QString &ruta, const std::function<void(QJsonObject &)> &
     return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(QJsonDocument(raiz).toJson()) > 0;
 }
 
+// Cuántas transacciones han escrito en el fichero: el contador de cambios de su cabecera (bytes 24 a 27).
+quint32 transaccionesDeEscritura(const QString &ruta)
+{
+    QFile f(ruta);
+    if (!f.open(QIODevice::ReadOnly) || !f.seek(24))
+        return 0;
+    const QByteArray contador = f.read(4);
+    return contador.size() == 4 ? qFromBigEndian<quint32>(contador.constData()) : 0;
+}
+
 } // namespace
 
 class PruebaBaseDatos : public QObject
@@ -107,6 +118,50 @@ private slots:
         QCOMPARE(despues.size(), leidas.size() - 1);
         QCOMPARE(despues.at(5).enunciado, QStringLiteral("Enunciado cambiado:"));
         QCOMPARE(despues.at(5).estado, QStringLiteral("anulada"));
+    }
+
+    // Un banco nuevo se crea, y varias preguntas se guardan, con una transacción y no con una por tabla o por pregunta:
+    // cada una espera al disco, y en Windows las pruebas tardaban minutos por eso.
+    void crearYGuardarDeUnaVez()
+    {
+        BaseDatos bd;
+        const QString ruta = m_dir.filePath(QStringLiteral("deunavez.db"));
+        QVERIFY2(bd.abrir(ruta), qPrintable(bd.ultimoError()));
+        QCOMPARE(transaccionesDeEscritura(ruta), 2u);   // crearEsquema() y actualizarEsquema()
+        QVector<Pregunta> banco = bancoInventado();
+        QVERIFY2(llenarBaseDatos(bd, 8, banco), qPrintable(bd.ultimoError()));
+        QCOMPARE(transaccionesDeEscritura(ruta), 4u);   // los temas y las preguntas
+        QCOMPARE(bd.preguntas().size(), banco.size());
+        QVERIFY(bd.abrir(ruta));
+        QCOMPARE(transaccionesDeEscritura(ruta), 4u);   // abrir un banco que ya existe no escribe
+    }
+
+    // Si una falla no se guarda ninguna, ni sus verificadores, y las que se han dado siguen sin id.
+    void guardarPreguntasTodasONinguna()
+    {
+        BaseDatos bd;
+        QVERIFY2(abrirConBanco(bd, 2, 4), qPrintable(bd.ultimoError()));
+        const QVector<Pregunta> antes = bd.preguntas();
+        Pregunta nueva = antes.first();
+        nueva.id = 0;
+        nueva.numero = 99;
+        nueva.variante.clear();
+        nueva.verificada = true;
+        nueva.verificadores = {QStringLiteral("Persona Inventada")};
+        Pregunta repetida = antes.last();
+        repetida.id = 0;
+        QVector<Pregunta> varias{nueva, repetida};
+        QVERIFY(!bd.guardarPreguntas(varias));
+        QVERIFY(bd.ultimoError().contains(repetida.codigo()));
+        QCOMPARE(describir(bd.preguntas()), describir(antes));
+        QVERIFY(bd.verificadores().isEmpty());
+        QCOMPARE(varias.first().id, 0);
+
+        varias = {nueva};
+        QVERIFY2(bd.guardarPreguntas(varias), qPrintable(bd.ultimoError()));
+        QVERIFY(varias.first().id != 0);
+        QCOMPARE(bd.preguntas().size(), antes.size() + 1);
+        QCOMPARE(bd.verificadores(), QStringList{QStringLiteral("Persona Inventada")});
     }
 
     // Los U+FEFF (la marca de orden de bytes, invisible) del principio de un texto no se guardan: SQLite los quitaría de

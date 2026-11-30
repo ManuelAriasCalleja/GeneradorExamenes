@@ -303,7 +303,9 @@ bool BaseDatos::ejecutarEn(QSqlQuery &q, const QString &sql, const QVariantList 
 
 bool BaseDatos::crearEsquema()
 {
-    return ejecutar(QStringLiteral(
+    // En una transacción: si se corta, el banco nuevo no queda a medias, y se espera al disco una vez y no una por tabla.
+    Transaccion transaccion(m_db);
+    const bool ok = ejecutar(QStringLiteral(
                "CREATE TABLE IF NOT EXISTS temas ("
                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
                " numero INTEGER NOT NULL UNIQUE,"
@@ -370,6 +372,13 @@ bool BaseDatos::crearEsquema()
                " pregunta TEXT NOT NULL,"
                " PRIMARY KEY (examen_id, posicion))"))
         && ejecutar(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_registradas_codigo ON preguntas_registradas(codigo)"));
+    if (!ok)
+        return false;
+    if (!transaccion.confirmar()) {
+        m_error = m_db.lastError().text();
+        return false;
+    }
+    return true;
 }
 
 bool BaseDatos::actualizarEsquema()
@@ -630,6 +639,21 @@ bool BaseDatos::guardarPregunta(Pregunta &p)
     if (!p.verificada)
         p.verificadores.clear();
     return ok && ponerVerificadores(p.id, p.verificadores);
+}
+
+bool BaseDatos::guardarPreguntas(QVector<Pregunta> &preguntas)
+{
+    QVector<Pregunta> guardadas = preguntas;   // si falla, las de 'preguntas' no se quedan con un id que no existe
+    Transaccion transaccion(m_db);
+    for (Pregunta &p : guardadas)
+        if (!guardarPregunta(p))
+            return false;
+    if (!transaccion.confirmar()) {
+        m_error = m_db.lastError().text();
+        return false;
+    }
+    preguntas = guardadas;
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------------

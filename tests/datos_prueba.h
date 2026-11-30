@@ -114,17 +114,18 @@ inline QVector<Tema> temasInventados(int temas = 8)
 // nuevos, con los id 1, 2, 3..., que son los que llevan las preguntas inventadas.
 inline bool llenarBaseDatos(BaseDatos &bd, int temas, const QVector<Pregunta> &preguntas)
 {
-    for (Tema t : temasInventados(temas)) {
+    QVector<Tema> nuevos = temasInventados(temas);
+    for (Tema &t : nuevos)
         t.id = 0;
-        if (!bd.guardarTema(t) || t.id != t.numero)
+    if (!bd.guardarTemas(nuevos, {}))
+        return false;
+    for (const Tema &t : std::as_const(nuevos))
+        if (t.id != t.numero)
             return false;
-    }
-    for (Pregunta p : preguntas) {
+    QVector<Pregunta> nuevas = preguntas;
+    for (Pregunta &p : nuevas)
         p.id = 0;
-        if (!bd.guardarPregunta(p))
-            return false;
-    }
-    return true;
+    return bd.guardarPreguntas(nuevas);
 }
 
 // Una imagen pequeña en PNG, para las preguntas con dibujo.
