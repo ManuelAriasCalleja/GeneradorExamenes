@@ -191,8 +191,9 @@ private slots:
         QVERIFY(Servidor::hayContrasenaRecordada(c));
         // Otra vez, con otra: no se repite la línea.
         QVERIFY(Servidor::recordarContrasena(c, QStringLiteral("otra")));
+        // En modo texto, como lo escribe el programa: en Windows, con CRLF al final de cada línea (libpq lo entiende).
         QFile f(fichero);
-        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
         const QString contenido = QString::fromUtf8(f.readAll());
         f.close();
         QCOMPARE(contenido, QStringLiteral("otro.servidor:5432:*:alguien:secreto\nservidor:5432:ba\\:se:per\\:sona:otra\n"));
@@ -202,7 +203,7 @@ private slots:
 #endif
         QVERIFY(Servidor::olvidarContrasena(c));
         QVERIFY(!Servidor::hayContrasenaRecordada(c));
-        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
         QCOMPARE(QString::fromUtf8(f.readAll()), QStringLiteral("otro.servidor:5432:*:alguien:secreto\n"));
         f.close();
         qunsetenv("PGPASSFILE");
