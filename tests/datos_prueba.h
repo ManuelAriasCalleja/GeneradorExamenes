@@ -128,6 +128,16 @@ inline bool llenarBaseDatos(BaseDatos &bd, int temas, const QVector<Pregunta> &p
     return bd.guardarPreguntas(nuevas);
 }
 
+// Pone la verificación de la pregunta con ese id, sin comprobar su revisión (como si viniera de un JSON).
+inline bool verificar(BaseDatos &bd, int id, bool verificada, const QStringList &verificadores)
+{
+    Pregunta p;
+    p.id = id;
+    p.verificada = verificada;
+    p.verificadores = verificadores;
+    return bd.guardarVerificacion(p);
+}
+
 // Una imagen pequeña en PNG, para las preguntas con dibujo.
 inline QByteArray imagenInventada()
 {
@@ -138,4 +148,72 @@ inline QByteArray imagenInventada()
     buffer.open(QIODevice::WriteOnly);
     img.save(&buffer, "PNG");
     return datos;
+}
+
+// Todo lo que hay en un banco, como texto, para comparar dos: temas, preguntas (con sus id, su verificación y su
+// revisión), verificadores, ajustes y el historial con las preguntas de cada examen. Sin 'conFechas', sin la fecha en
+// que se registró cada examen (la hora de entonces, al segundo): para comparar dos bancos llenados por separado, que
+// pueden haberse registrado en segundos distintos.
+inline QString volcado(BaseDatos &bd, bool conFechas = true)
+{
+    QStringList res;
+    for (const Tema &t : bd.temas())
+        res << QStringList{QString::number(t.id), QString::number(t.numero), t.titulo, t.autor, t.formatoReferencia}.join(u'#');
+    for (const Pregunta &p : bd.preguntas())
+        res << QStringList{QString::number(p.id), QString::number(p.temaId), p.codigoCompleto(), p.enunciado,
+                           p.opciones.join(u'|'), QString::number(p.correcta), p.referencia, p.estado, QString::number(p.old),
+                           QString::number(p.revisar), p.pseudoCon, p.explicacion, p.notas,
+                           QString::fromLatin1(p.imagen.toBase64()), QString::number(p.verificada),
+                           p.verificadores.join(u'|'), QString::number(p.revision)}
+                   .join(u'#');
+    res << bd.verificadores().join(u'|');
+    for (const QString &clave : {QStringLiteral("asignatura"), QStringLiteral("idioma"), QStringLiteral("repartos"),
+                                 QStringLiteral("opciones"), QStringLiteral("reparto"), QStringLiteral("ultimos_verificadores")})
+        res << clave + QLatin1Char('=') + bd.ajuste(clave);
+    for (const ExamenRegistrado &e : bd.examenesRegistrados()) {
+        res << QStringList{QString::number(e.id), e.nombre, e.version, conFechas ? e.registrado.toString(Qt::ISODate) : QString(),
+                           QString::number(e.semilla), QString::number(e.datos.anio), e.datos.convocatoria,
+                           e.datos.asignatura, e.datos.instrucciones, QString::number(e.datos.puntosAcierto),
+                           QString::number(e.datos.puntosFallo), QString::number(e.datos.cambiadosAMano),
+                           QString::number(e.numPreguntas)}
+                   .join(u'#');
+        const Modelo m = bd.modeloRegistrado(e.id);
+        for (const PreguntaExamen &pe : m.preguntas)
+            res << QStringLiteral("  %1 %2%3%4%5 %6").arg(pe.pregunta.codigoCompleto()).arg(pe.orden[0]).arg(pe.orden[1])
+                       .arg(pe.orden[2]).arg(pe.orden[3]).arg(pe.pregunta.enunciado);
+    }
+    return res.join(u'\n');
+}
+
+// Banco con de todo: temas y preguntas inventados (una con imagen y otra con textos raros), verificaciones, ajustes,
+// opciones y un examen registrado con una semilla que no cabe en un entero de 32 bits con signo.
+inline bool llenarDeTodo(BaseDatos &bd)
+{
+    QVector<Pregunta> banco = bancoInventado(4, 6);
+    for (Pregunta &p : banco) {
+        if (p.codigoCompleto() == QLatin1String("T2-1"))
+            p.imagen = imagenInventada();
+        if (p.codigoCompleto() == QLatin1String("T1-2"))
+            p.enunciado = QStringLiteral("Comillas 'simples', \"dobles\", barra \\ y signo ? con ñ, € y 😀:");
+    }
+    if (!llenarBaseDatos(bd, 4, banco))
+        return false;
+    const QVector<Pregunta> guardadas = bd.preguntas();
+    if (!verificar(bd, guardadas.at(0).id, true, {QStringLiteral("Persona Uno"), QStringLiteral("persona dos")})
+        || !verificar(bd, guardadas.at(3).id, true, {QStringLiteral("Persona Uno")}) || !bd.anadirVerificador(QStringLiteral("Ana")))
+        return false;
+    if (!bd.guardarAsignatura(QStringLiteral("Asignatura inventada")) || !bd.guardarIdioma(QStringLiteral("es"))
+        || !bd.guardarRepartos({{QStringLiteral("T1–T2"), {{1, 2}, {2, 1}}}}) || !bd.guardarUltimoReparto({{1, 3}, {2, 2}})
+        || !bd.guardarUltimosVerificadores({QStringLiteral("Persona Uno")})
+        || !bd.guardarOpciones({{QStringLiteral("examen/fallo"), 0.25}, {QStringLiteral("examen/instrucciones"), QStringLiteral("Una.\nDos.")}}))
+        return false;
+    Modelo m;
+    m.nombre = QStringLiteral("Primero");
+    for (const Pregunta &p : guardadas.mid(0, 3))
+        m.preguntas.append({p, {{2, 0, 3, 1}}});
+    DatosConvocatoria datos;
+    datos.convocatoria = QStringLiteral("Junio");
+    datos.anio = 2031;
+    datos.puntosFallo = 1.0 / 3;
+    return bd.registrarExamenes({m}, datos, 4000000000u);
 }

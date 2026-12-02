@@ -29,6 +29,7 @@ class QPrinter;
 class QPushButton;
 class QSpinBox;
 class QTextBrowser;
+class QTimer;
 class VisorAmpliable;
 class ZonaAmpliable;
 class GrupoPlegable;
@@ -46,10 +47,12 @@ public:
     // y «commitCompilacion»), cuándo se compiló y de qué commit de git: lo que dice «Acerca de».
     static QString versionYCompilacion();
 
-    bool abrirBaseDatos(const QString &ruta);
+    // Abre un banco: un fichero o la dirección de uno de un servidor (ver BaseDatos::abrir()). Si no puede, lo dice
+    // (salvo sin 'avisar') y la ventana se queda sin banco.
+    bool abrirBaseDatos(const QString &ruta, const QString &contrasena = QString(), bool avisar = true);
     // Al arrancar: abre el banco indicado en la línea de órdenes o, si no, el último que se abrió (lo guarda el
-    // fichero de configuración). Si no lo encuentra, pregunta cuál abrir o si crear uno. Devuelve false si se
-    // prefiere salir.
+    // fichero de configuración). Si no lo encuentra (o no puede conectarse con su servidor), pregunta cuál abrir, si
+    // crear uno o si conectarse a uno de un servidor. Devuelve false si se prefiere salir.
     bool abrirBancoInicial(const QString &rutaIndicada);
 
 protected:
@@ -59,6 +62,11 @@ private slots:
     // Archivo
     void abrirOtraBaseDatos();
     void nuevaBaseDatos();
+    // Archivo → Conectarse a un banco en un servidor…
+    void conectarServidor();
+    // Archivo → Guardar una copia del banco en un fichero…: todo el banco, en un fichero SQLite (para trabajar sin
+    // conexión con el de un servidor, o para tener una copia).
+    void guardarCopiaBanco();
     void importarJson();
     // Lo que hace importarJson() una vez elegidos el fichero y cómo importarlo: importa, enlaza el JSON si toca y dice
     // cómo ha ido.
@@ -100,6 +108,14 @@ private:
     QWidget *crearPestanaExamen();
     QWidget *crearPanelResultados();
     void crearMenus();
+    // Pide los datos de la conexión con un banco de un servidor (con el motivo, 'aviso', si no se ha podido antes) y, si
+    // se conecta, lo abre. Si está vacío, ofrece copiar en él el banco que estaba abierto o, si no, pide el nombre de
+    // su asignatura. Devuelve false si no se ha abierto.
+    bool pedirConexion(const Conexion &inicial, const QString &aviso = QString());
+    // Con un banco de un servidor, cuando otra persona cambia algo: pone al día la lista y los exámenes (cuando no haya
+    // ningún diálogo abierto encima).
+    void cambiosDeOtros();
+    // Si no se puede leer el banco (se ha perdido la conexión con su servidor), deja lo que había y lo dice.
     void recargarDatos(int seleccionarId = 0);
     // Tras un cambio del banco hecho desde el programa (pregunta o tema guardado o borrado): reescribe el JSON
     // enlazado si se pidió mantenerlo al día (y antes del cambio coincidía) y recarga los datos.
@@ -113,7 +129,8 @@ private:
     // abierto. Al generar, al exportar, al cambiar de banco y al salir.
     void guardarConfiguracion();
     // Las opciones de la ventana que van con cada banco (BaseDatos::opciones()): las del panel de configuración
-    // (PanelConfiguracion::opciones()) y las carpetas de las exportaciones, relativas a la del banco (como el JSON enlazado).
+    // (PanelConfiguracion::opciones()) y las carpetas de las exportaciones, relativas a la del banco (como el JSON
+    // enlazado). Las de un banco de un servidor, sin las carpetas, que son de cada ordenador.
     QVariantMap opcionesDelBanco() const;
     // Pone en la ventana las opciones de un banco. Las que no tenga (un banco de una versión anterior) se quedan como
     // están, salvo las carpetas si 'carpetasPropias': entonces, la del banco, para no exportar los exámenes de una
@@ -199,6 +216,10 @@ private:
     void actualizarDeshacer();
 
     BaseDatos m_bd;
+    // Las opciones del banco como se leyeron al abrirlo (o se guardaron después): al guardar solo se escriben las que han
+    // cambiado en esta ventana, para no pisar las que otra persona haya cambiado mientras tanto en el mismo banco.
+    QVariantMap m_opcionesLeidas;
+    QTimer *m_cambiosDeOtros;               // junta los avisos de cambios del servidor que llegan seguidos
     QVector<Tema> m_temas;
     QVector<Pregunta> m_preguntas;
     ResultadoGeneracion m_resultado;

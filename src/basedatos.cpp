@@ -10,15 +10,51 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSettings>
+#include <QSqlDriver>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
+#include <QStandardPaths>
+#include <QTimer>
 #include <QVariant>
 
 #include <algorithm>
 
 namespace {
-// Versión del esquema de la base de datos (PRAGMA user_version): ver BaseDatos::actualizarEsquema().
-constexpr int kVersionEsquema = 5;
+// Versión del esquema de la base de datos (ver BaseDatos::actualizarEsquema()).
+constexpr int kVersionEsquema = 6;
+
+// Canal de los avisos de cambios de un servidor PostgreSQL (NOTIFY), que lanzan los disparadores de las tablas.
+const QString kCanalAvisos = QStringLiteral("generador_examenes");
+
+// Tablas del banco, en el orden en que se copian (cada una después de aquellas a las que se refiere).
+const QStringList kTablas{QStringLiteral("temas"), QStringLiteral("preguntas"), QStringLiteral("verificadores"),
+                          QStringLiteral("verificaciones"), QStringLiteral("ajustes"),
+                          QStringLiteral("examenes_registrados"), QStringLiteral("preguntas_registradas")};
+// Tablas con una clave «id» que se numera sola (en PostgreSQL, hay que ponerla al día tras copiar las filas).
+const QStringList kTablasConId{QStringLiteral("temas"), QStringLiteral("preguntas"), QStringLiteral("verificadores"),
+                               QStringLiteral("examenes_registrados")};
+
+// Ajustes que en un banco de un servidor son de cada persona: van en su configuración (ver BaseDatos::ajuste()).
+const QStringList kAjustesDeCadaPersona{QStringLiteral("ultimos_verificadores"), QStringLiteral("reparto"),
+                                        QStringLiteral("json_enlazado"), QStringLiteral("json_automatico")};
+// Ajustes que van con el sitio del banco y no pasan a otro al copiarlo.
+const QStringList kAjustesDelSitio{QStringLiteral("json_enlazado"), QStringLiteral("json_automatico"),
+                                   QStringLiteral("version_esquema")};
+
+// Si el error es por una restricción UNIQUE: en SQLite lo dice el texto; en PostgreSQL, su código (23505).
+bool esDuplicado(const QString &error, const QString &codigo)
+{
+    return error.contains(QLatin1String("UNIQUE")) || codigo == QLatin1String("23505");
+}
+
+// Nombres por orden alfabético, sin distinguir mayúsculas.
+void ordenarNombres(QStringList &nombres)
+{
+    std::sort(nombres.begin(), nombres.end(),
+              [](const QString &a, const QString &b) { return QString::compare(a, b, Qt::CaseInsensitive) < 0; });
+}
 
 QString nombreConexion(const BaseDatos *bd)
 {
@@ -27,13 +63,16 @@ QString nombreConexion(const BaseDatos *bd)
 
 // Un texto como se guarda: sin los U+FEFF del principio (la marca de orden de bytes del UTF-16, invisible), que SQLite
 // quita de uno en uno cada vez que guarda (el controlador de Qt le pasa los textos en UTF-16), con lo que un texto no se
-// quedaría igual al pasar por el JSON y volver; y nunca nulo, que se guardaría como NULL (las columnas son NOT NULL).
+// quedaría igual al pasar por el JSON y volver; sin caracteres nulos, que PostgreSQL no admite en un texto; y nunca
+// nulo, que se guardaría como NULL (las columnas son NOT NULL).
 QString texto(const QString &s)
 {
     qsizetype inicio = 0;
     while (inicio < s.size() && s.at(inicio) == QChar(0xFEFF))
         ++inicio;
-    return s.isNull() ? QStringLiteral("") : s.mid(inicio);
+    QString res = s.isNull() ? QStringLiteral("") : s.mid(inicio);
+    res.remove(QChar(0));
+    return res;
 }
 
 // Pregunta <-> JSON con el formato de herramientas/importar_docx.py (sin el tema, que va aparte).
@@ -171,31 +210,6 @@ bool leerJson(const QString &ruta, ContenidoJson *contenido, QString *error)
     return true;
 }
 
-// Transacción que se deshace sola si no se llega a confirmar (al salir de una función por un error).
-class Transaccion
-{
-public:
-    explicit Transaccion(QSqlDatabase &db)
-        : m_db(db)
-    {
-        m_db.transaction();
-    }
-    ~Transaccion()
-    {
-        if (!m_confirmada)
-            m_db.rollback();
-    }
-    bool confirmar()
-    {
-        m_confirmada = m_db.commit();
-        return m_confirmada;
-    }
-
-private:
-    QSqlDatabase &m_db;
-    bool m_confirmada = false;
-};
-
 // Reparto (número de tema -> preguntas) <-> JSON, como se guarda en los ajustes del banco: {"1": 3, "2": 2}.
 QJsonObject repartoAJson(const QMap<int, int> &reparto)
 {
@@ -230,6 +244,46 @@ void ordenarConvocatorias(QList<ClaveConvocatoria> &claves, const QHash<ClaveCon
 }
 } // namespace
 
+// Transacción que se deshace sola si no se llega a confirmar (al salir de una función por un error). Dentro de otra
+// (una función que guarda llamada desde otra que también lo hace) no hace nada: la de fuera la confirma o la deshace
+// entera. Así, por ejemplo, guardarPregunta() guarda la pregunta y sus verificadores de una vez, también sola.
+class BaseDatos::Transaccion
+{
+public:
+    explicit Transaccion(BaseDatos &bd)
+        : m_bd(bd), m_exterior(bd.m_transacciones++ == 0)
+    {
+        if (!m_exterior)
+            return;
+        // Con un servidor, la conexión puede haberse perdido mientras no se usaba: se vuelve a conectar.
+        if (!m_bd.m_db.transaction() && m_bd.reconectar())
+            m_bd.m_db.transaction();
+    }
+    ~Transaccion()
+    {
+        --m_bd.m_transacciones;
+        if (m_exterior && !m_confirmada)
+            m_bd.m_db.rollback();
+    }
+    Transaccion(const Transaccion &) = delete;
+    Transaccion &operator=(const Transaccion &) = delete;
+    bool exterior() const { return m_exterior; }
+    bool confirmar()
+    {
+        if (!m_exterior)
+            return true;
+        m_confirmada = m_bd.m_db.commit();
+        if (!m_confirmada)
+            m_bd.m_error = m_bd.m_db.lastError().text();
+        return m_confirmada;
+    }
+
+private:
+    BaseDatos &m_bd;
+    const bool m_exterior;
+    bool m_confirmada = false;
+};
+
 BaseDatos::BaseDatos() = default;
 
 BaseDatos::~BaseDatos()
@@ -245,36 +299,143 @@ bool BaseDatos::abierta() const
 void BaseDatos::cerrar()
 {
     if (m_db.isValid()) {
+        QObject::disconnect(m_conexionAvisos);
         m_db.close();
         m_db = QSqlDatabase();
         QSqlDatabase::removeDatabase(nombreConexion(this));
     }
     m_ruta.clear();
+    m_servidor = false;
+    m_conexion = Conexion();
+    m_transacciones = 0;
 }
 
-bool BaseDatos::abrir(const QString &ruta)
+bool BaseDatos::abrir(const QString &ruta, const QString &contrasena)
 {
     cerrar();
-    QDir().mkpath(QFileInfo(ruta).absolutePath());
-    m_db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), nombreConexion(this));
-    m_db.setDatabaseName(ruta);
+    m_conflicto = false;
+    if (Conexion::esDireccion(ruta)) {
+        const Conexion c = Conexion::deDireccion(ruta);
+        if (!c.valida()) {
+            m_error = tr("La dirección del banco no es válida: %1").arg(ruta);
+            return false;
+        }
+        if (Servidor::disponible())
+            m_db = QSqlDatabase::addDatabase(QStringLiteral("QPSQL"), nombreConexion(this));
+        if (!m_db.isValid()) {
+            cerrar();
+            m_error = tr("Este programa no puede conectarse a servidores PostgreSQL: falta su controlador (el "
+                         "complemento QPSQL de Qt y la biblioteca libpq).");
+            return false;
+        }
+        m_db.setHostName(c.servidor);
+        m_db.setPort(c.puerto);
+        m_db.setDatabaseName(c.baseDatos);
+        m_db.setUserName(c.usuario);
+        m_db.setPassword(contrasena);
+        // Que no se quede esperando si el servidor no contesta, y que se note pronto si se corta la conexión.
+        m_db.setConnectOptions(QStringLiteral("sslmode=%1;connect_timeout=10;keepalives=1;keepalives_idle=30;"
+                                              "keepalives_interval=10;keepalives_count=3;application_name=GeneradorExamenes")
+                                   .arg(c.cifrado));
+        m_servidor = true;
+        m_conexion = c;
+        m_ruta = c.direccion();
+    } else {
+        QDir().mkpath(QFileInfo(ruta).absolutePath());
+        m_db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), nombreConexion(this));
+        m_db.setDatabaseName(ruta);
+        m_ruta = ruta;
+    }
     if (!m_db.open()) {
-        m_error = m_db.lastError().text();
+        const QString error = m_db.lastError().text();
         cerrar();
+        m_error = error;
         return false;
     }
-    m_ruta = ruta;
-    ejecutar(QStringLiteral("PRAGMA foreign_keys = ON"));
-    return crearEsquema() && actualizarEsquema();
+    if (!m_servidor)
+        ejecutar(QStringLiteral("PRAGMA foreign_keys = ON"));
+    if (!prepararEsquema()) {
+        const QString error = m_error;
+        cerrar();
+        m_error = error;
+        return false;
+    }
+    escucharCambios();
+    return true;
 }
 
-bool BaseDatos::ejecutar(const QString &sql, const QVariantList &valores, int *id)
+QString BaseDatos::descripcion() const
 {
+    return m_servidor ? m_conexion.descripcion() : QDir::toNativeSeparators(m_ruta);
+}
+
+QString BaseDatos::nombre() const
+{
+    return m_servidor ? m_conexion.baseDatos : QFileInfo(m_ruta).completeBaseName();
+}
+
+QString BaseDatos::carpeta() const
+{
+    if (m_servidor || m_ruta.isEmpty())
+        return QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return QFileInfo(m_ruta).absolutePath();
+}
+
+void BaseDatos::avisarDeCambios(QObject *contexto, std::function<void()> funcion)
+{
+    m_contextoAvisos = contexto;
+    m_avisoCambios = std::move(funcion);
+    escucharCambios();
+}
+
+void BaseDatos::escucharCambios()
+{
+    if (!m_servidor || !abierta() || !m_avisoCambios || !m_contextoAvisos)
+        return;
+    QSqlDriver *driver = m_db.driver();
+    // Tras volver a conectar, el controlador es el mismo, pero ya no está suscrito.
+    if (!driver->subscribedToNotifications().contains(kCanalAvisos))
+        driver->subscribeToNotification(kCanalAvisos);
+    QObject::disconnect(m_conexionAvisos);
+    m_conexionAvisos = QObject::connect(driver, &QSqlDriver::notification, m_contextoAvisos.data(),
+                                        [aviso = m_avisoCambios](const QString &canal, QSqlDriver::NotificationSource origen,
+                                                                 const QVariant &) {
+                                            // Los de los cambios propios, no: ya se sabe lo que se ha cambiado.
+                                            if (canal == kCanalAvisos && origen == QSqlDriver::OtherSource)
+                                                aviso();
+                                        });
+}
+
+bool BaseDatos::reconectar()
+{
+    if (!m_servidor || !m_db.isValid())
+        return false;
+    const QString antes = m_error;
+    m_db.close();
+    if (!m_db.open()) {
+        m_error = tr("Se ha perdido la conexión con el servidor y no se ha podido volver a conectar: %1")
+                      .arg(m_db.lastError().text());
+        return false;
+    }
+    m_error = antes;
+    escucharCambios();
+    // Mientras no había conexión no han llegado los avisos de los cambios de otros: por si los ha habido.
+    if (m_avisoCambios && m_contextoAvisos)
+        QTimer::singleShot(0, m_contextoAvisos.data(), m_avisoCambios);
+    return true;
+}
+
+bool BaseDatos::ejecutar(const QString &sql, const QVariantList &valores, int *id, int *filas)
+{
+    // PostgreSQL no da el id de la fila insertada como SQLite: hay que pedírselo.
+    const bool devolverId = id && m_servidor;
     QSqlQuery q(m_db);
-    if (!ejecutarEn(q, sql, valores))
+    if (!ejecutarEn(q, devolverId ? sql + QStringLiteral(" RETURNING id") : sql, valores))
         return false;
     if (id)
-        *id = q.lastInsertId().toInt();
+        *id = devolverId ? (q.next() ? q.value(0).toInt() : 0) : q.lastInsertId().toInt();
+    if (filas)
+        *filas = q.numRowsAffected();
     return true;
 }
 
@@ -287,34 +448,100 @@ QSqlQuery BaseDatos::consultar(const QString &sql, const QVariantList &valores)
 
 bool BaseDatos::ejecutarEn(QSqlQuery &q, const QString &sql, const QVariantList &valores)
 {
-    bool ok;
-    if (valores.isEmpty()) {
-        ok = q.exec(sql);
-    } else {
+    auto ejecutarUnaVez = [&]() {
+        if (valores.isEmpty())
+            return q.exec(sql);
         q.prepare(sql);
         for (const QVariant &v : valores)
             q.addBindValue(v);
-        ok = q.exec();
+        return q.exec();
+    };
+    bool ok = ejecutarUnaVez();
+    // Con un servidor, la conexión puede haberse perdido (el servidor se ha reiniciado, la red se ha cortado...). Si la
+    // sentencia ha fallado y ni siquiera responde a la más sencilla, se vuelve a conectar y se intenta otra vez. Dentro
+    // de una transacción no: lo hecho en ella se ha perdido, y la que falla es la transacción entera.
+    if (!ok && m_servidor && m_transacciones == 0 && (!m_db.isOpen() || !QSqlQuery(m_db).exec(QStringLiteral("SELECT 1")))) {
+        const QSqlError error = q.lastError();
+        if (!reconectar()) {
+            m_codigoError = error.nativeErrorCode();
+            return false;
+        }
+        q = QSqlQuery(m_db);
+        ok = ejecutarUnaVez();
     }
-    if (!ok)
+    if (!ok) {
         m_error = q.lastError().text();
+        m_codigoError = q.lastError().nativeErrorCode();
+    }
     return ok;
+}
+
+QString BaseDatos::dialecto(QString sql) const
+{
+    sql.replace(QLatin1String("%ID%"), m_servidor ? QLatin1String("INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY")
+                                                  : QLatin1String("INTEGER PRIMARY KEY AUTOINCREMENT"));
+    sql.replace(QLatin1String("%BLOB%"), m_servidor ? QLatin1String("BYTEA") : QLatin1String("BLOB"));
+    sql.replace(QLatin1String("%REAL%"), m_servidor ? QLatin1String("DOUBLE PRECISION") : QLatin1String("REAL"));
+    // En SQLite todos los enteros son de 64 bits; en PostgreSQL, INTEGER es de 32 (la semilla no cabe).
+    sql.replace(QLatin1String("%ENTERO64%"), m_servidor ? QLatin1String("BIGINT") : QLatin1String("INTEGER"));
+    return sql;
+}
+
+int BaseDatos::versionEsquema()
+{
+    if (!m_servidor) {
+        QSqlQuery q = consultar(QStringLiteral("PRAGMA user_version"));
+        return q.next() ? q.value(0).toInt() : 0;
+    }
+    {   // Sin la tabla de los ajustes (una base de datos vacía), aún no hay nada.
+        QSqlQuery q = consultar(QStringLiteral("SELECT to_regclass('ajustes') IS NOT NULL"));
+        if (!q.next() || !q.value(0).toBool())
+            return 0;
+    }
+    return ajuste(QStringLiteral("version_esquema"), QStringLiteral("0")).toInt();
+}
+
+bool BaseDatos::fijarVersionEsquema(int version)
+{
+    if (m_servidor)
+        return guardarAjuste(QStringLiteral("version_esquema"), QString::number(version));
+    return ejecutar(QStringLiteral("PRAGMA user_version = %1").arg(version));
+}
+
+bool BaseDatos::prepararEsquema()
+{
+    if (!m_servidor)
+        return crearEsquema() && actualizarEsquema();
+    // En un servidor, las tablas solo se tocan si hay que crearlas o ponerlas al día, y solo una conexión a la vez (las
+    // demás esperan al cerrojo y luego ven que ya está hecho).
+    if (versionEsquema() >= kVersionEsquema)
+        return true;
+    Transaccion transaccion(*this);
+    // Sin los NOTICE de lo que ya existe (DROP TRIGGER IF EXISTS...), que libpq escribe en la salida de errores.
+    if (!ejecutar(QStringLiteral("SET LOCAL client_min_messages = warning"))
+        || !ejecutar(QStringLiteral("SELECT pg_advisory_xact_lock(hashtext('generador_examenes_esquema'))")))
+        return false;
+    if (versionEsquema() < kVersionEsquema && !(crearEsquema() && actualizarEsquema())) {
+        m_error = tr("No se han podido preparar las tablas del banco en el servidor: %1").arg(m_error);
+        return false;
+    }
+    return transaccion.confirmar();
 }
 
 bool BaseDatos::crearEsquema()
 {
     // En una transacción: si se corta, el banco nuevo no queda a medias, y se espera al disco una vez y no una por tabla.
-    Transaccion transaccion(m_db);
-    const bool ok = ejecutar(QStringLiteral(
+    Transaccion transaccion(*this);
+    const bool ok = ejecutar(dialecto(QStringLiteral(
                "CREATE TABLE IF NOT EXISTS temas ("
-               " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               " id %ID%,"
                " numero INTEGER NOT NULL UNIQUE,"
                " titulo TEXT NOT NULL,"
                " autor TEXT NOT NULL DEFAULT '',"
-               " formato_referencia TEXT NOT NULL DEFAULT '')"))
-        && ejecutar(QStringLiteral(
+               " formato_referencia TEXT NOT NULL DEFAULT '')")))
+        && ejecutar(dialecto(QStringLiteral(
                "CREATE TABLE IF NOT EXISTS preguntas ("
-               " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               " id %ID%,"
                " tema_id INTEGER NOT NULL REFERENCES temas(id) ON DELETE CASCADE,"
                " numero INTEGER NOT NULL,"
                " variante TEXT NOT NULL DEFAULT '',"
@@ -329,14 +556,15 @@ bool BaseDatos::crearEsquema()
                " explicacion TEXT NOT NULL DEFAULT '',"
                " notas TEXT NOT NULL DEFAULT '',"
                " pseudo_con TEXT NOT NULL DEFAULT '',"
-               " imagen BLOB,"
+               " imagen %BLOB%,"
                " verificada INTEGER NOT NULL DEFAULT 0,"
-               " UNIQUE (tema_id, numero, variante))"))
+               " revision INTEGER NOT NULL DEFAULT 1,"   // sube con cada cambio (ver Pregunta::revision)
+               " UNIQUE (tema_id, numero, variante))")))
         && ejecutar(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_preguntas_tema ON preguntas(tema_id, numero)"))
         // Las personas que verifican las preguntas y quién ha verificado cada una.
-        && ejecutar(QStringLiteral("CREATE TABLE IF NOT EXISTS verificadores ("
-                                   " id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                                   " nombre TEXT NOT NULL UNIQUE)"))
+        && ejecutar(dialecto(QStringLiteral("CREATE TABLE IF NOT EXISTS verificadores ("
+                                            " id %ID%,"
+                                            " nombre TEXT NOT NULL UNIQUE)")))
         && ejecutar(QStringLiteral(
                "CREATE TABLE IF NOT EXISTS verificaciones ("
                " pregunta_id INTEGER NOT NULL REFERENCES preguntas(id) ON DELETE CASCADE,"
@@ -346,23 +574,23 @@ bool BaseDatos::crearEsquema()
         && ejecutar(QStringLiteral("CREATE TABLE IF NOT EXISTS ajustes (clave TEXT PRIMARY KEY, valor TEXT NOT NULL)"))
         // Historial de convocatorias ('registrado' es la fecha y hora en ISO 8601; 'orden', el de las opciones
         // mostradas, p. ej. "2031"; 'pregunta', la copia en JSON de la pregunta tal como salió).
-        && ejecutar(QStringLiteral(
+        && ejecutar(dialecto(QStringLiteral(
                "CREATE TABLE IF NOT EXISTS examenes_registrados ("
-               " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+               " id %ID%,"
                " anio INTEGER NOT NULL,"
                " convocatoria TEXT NOT NULL,"
                " nombre TEXT NOT NULL,"
                " registrado TEXT NOT NULL,"
-               " semilla INTEGER NOT NULL,"
+               " semilla %ENTERO64% NOT NULL,"
                " asignatura TEXT NOT NULL,"
                " instrucciones TEXT NOT NULL,"
                " duracion INTEGER NOT NULL,"   // ya no se usa (la duración es del diálogo de práctica); se guarda 0
-               " puntos_acierto REAL NOT NULL,"
-               " puntos_fallo REAL NOT NULL,"
+               " puntos_acierto %REAL% NOT NULL,"
+               " puntos_fallo %REAL% NOT NULL,"
                " version TEXT NOT NULL DEFAULT '',"   // la de un examen con versiones («B»); vacía si no
                " barajadas INTEGER NOT NULL DEFAULT 0,"   // si se barajaron las opciones de todo el examen (Modelo::barajadas)
                " cambiadas INTEGER NOT NULL DEFAULT 0,"   // si se cambiaron preguntas a mano (DatosConvocatoria::cambiadosAMano)
-               " UNIQUE (anio, convocatoria, nombre))"))
+               " UNIQUE (anio, convocatoria, nombre))")))
         && ejecutar(QStringLiteral(
                "CREATE TABLE IF NOT EXISTS preguntas_registradas ("
                " examen_id INTEGER NOT NULL REFERENCES examenes_registrados(id) ON DELETE CASCADE,"
@@ -374,44 +602,42 @@ bool BaseDatos::crearEsquema()
         && ejecutar(QStringLiteral("CREATE INDEX IF NOT EXISTS idx_registradas_codigo ON preguntas_registradas(codigo)"));
     if (!ok)
         return false;
-    if (!transaccion.confirmar()) {
-        m_error = m_db.lastError().text();
-        return false;
+    // En un servidor, cada cambio en una tabla avisa a las demás conexiones (NOTIFY), para que lo vean sin esperar a
+    // volver a abrir el banco: una vez por sentencia, no por fila (ver avisarDeCambios()).
+    if (m_servidor) {
+        if (!ejecutar(QStringLiteral("CREATE OR REPLACE FUNCTION generador_avisar_cambio() RETURNS trigger"
+                                     " LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_notify('%1', TG_TABLE_NAME); RETURN NULL; END $$")
+                          .arg(kCanalAvisos)))
+            return false;
+        for (const QString &tabla : kTablas)
+            if (!ejecutar(QStringLiteral("DROP TRIGGER IF EXISTS avisar_cambio ON %1").arg(tabla))
+                || !ejecutar(QStringLiteral("CREATE TRIGGER avisar_cambio AFTER INSERT OR UPDATE OR DELETE ON %1"
+                                            " FOR EACH STATEMENT EXECUTE FUNCTION generador_avisar_cambio()")
+                                 .arg(tabla)))
+                return false;
     }
-    return true;
+    return transaccion.confirmar();
 }
 
 bool BaseDatos::actualizarEsquema()
 {
-    int version = 0;
-    bool tieneFormato = false;
-    bool tieneVerificada = false;
-    bool tieneVersion = false;
-    bool tieneBarajadas = false;
-    bool tieneCambiadas = false;
-    {   // Las consultas se cierran antes de la transacción.
-        QSqlQuery q = consultar(QStringLiteral("PRAGMA user_version"));
-        if (q.next())
-            version = q.value(0).toInt();
-        q = consultar(QStringLiteral("PRAGMA table_info(temas)"));
-        while (q.next())
-            tieneFormato = tieneFormato || q.value(1).toString() == QLatin1String("formato_referencia");
-        q = consultar(QStringLiteral("PRAGMA table_info(preguntas)"));
-        while (q.next())
-            tieneVerificada = tieneVerificada || q.value(1).toString() == QLatin1String("verificada");
-        q = consultar(QStringLiteral("PRAGMA table_info(examenes_registrados)"));
-        while (q.next()) {
-            tieneVersion = tieneVersion || q.value(1).toString() == QLatin1String("version");
-            tieneBarajadas = tieneBarajadas || q.value(1).toString() == QLatin1String("barajadas");
-            tieneCambiadas = tieneCambiadas || q.value(1).toString() == QLatin1String("cambiadas");
-        }
-    }
+    const int version = versionEsquema();
     if (version >= kVersionEsquema)
         return true;
-    Transaccion transaccion(m_db);
+    // Lo que tiene cada tabla, antes de la transacción.
+    auto tiene = [this](const QString &tabla, const QString &columna) { return m_db.record(tabla).contains(columna); };
+    const bool tieneFormato = tiene(QStringLiteral("temas"), QStringLiteral("formato_referencia"));
+    const bool tieneVerificada = tiene(QStringLiteral("preguntas"), QStringLiteral("verificada"));
+    const bool tieneRevision = tiene(QStringLiteral("preguntas"), QStringLiteral("revision"));
+    const bool tieneVersion = tiene(QStringLiteral("examenes_registrados"), QStringLiteral("version"));
+    const bool tieneBarajadas = tiene(QStringLiteral("examenes_registrados"), QStringLiteral("barajadas"));
+    const bool tieneCambiadas = tiene(QStringLiteral("examenes_registrados"), QStringLiteral("cambiadas"));
+    Transaccion transaccion(*this);
     if (!tieneFormato && !ejecutar(QStringLiteral("ALTER TABLE temas ADD COLUMN formato_referencia TEXT NOT NULL DEFAULT ''")))
         return false;
     if (!tieneVerificada && !ejecutar(QStringLiteral("ALTER TABLE preguntas ADD COLUMN verificada INTEGER NOT NULL DEFAULT 0")))
+        return false;
+    if (!tieneRevision && !ejecutar(QStringLiteral("ALTER TABLE preguntas ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")))
         return false;
     if (!tieneVersion && !ejecutar(QStringLiteral("ALTER TABLE examenes_registrados ADD COLUMN version TEXT NOT NULL DEFAULT ''")))
         return false;
@@ -441,19 +667,17 @@ bool BaseDatos::actualizarEsquema()
                 return false;
         }
     }
-    if (!ejecutar(QStringLiteral("PRAGMA user_version = %1").arg(kVersionEsquema)))
+    if (!fijarVersionEsquema(kVersionEsquema))
         return false;
-    if (!transaccion.confirmar()) {
-        m_error = m_db.lastError().text();
-        return false;
-    }
-    return true;
+    return transaccion.confirmar();
 }
 
-QVector<Tema> BaseDatos::temas()
+QVector<Tema> BaseDatos::temas(bool *ok)
 {
     QVector<Tema> res;
     QSqlQuery q = consultar(QStringLiteral("SELECT id, numero, titulo, autor, formato_referencia FROM temas ORDER BY numero"));
+    if (ok)
+        *ok = q.isActive();
     while (q.next()) {
         Tema t;
         t.id = q.value(0).toInt();
@@ -469,18 +693,28 @@ QVector<Tema> BaseDatos::temas()
 bool BaseDatos::guardarTema(Tema &tema)
 {
     const QVariantList valores{tema.numero, texto(tema.titulo), texto(tema.autor), texto(tema.formatoReferencia)};
-    if (tema.id != 0)
-        return ejecutar(QStringLiteral("UPDATE temas SET numero = ?, titulo = ?, autor = ?, formato_referencia = ? WHERE id = ?"),
-                        valores + QVariantList{tema.id});
+    if (tema.id != 0) {
+        int filas = 0;
+        if (!ejecutar(QStringLiteral("UPDATE temas SET numero = ?, titulo = ?, autor = ?, formato_referencia = ? WHERE id = ?"),
+                      valores + QVariantList{tema.id}, nullptr, &filas))
+            return false;
+        if (filas == 0) {   // con varias personas a la vez, otra lo ha borrado
+            m_conflicto = true;
+            m_error = tr("Otra persona ha borrado el tema %1 mientras tanto.").arg(qAbs(tema.numero));
+            return false;
+        }
+        return true;
+    }
     return ejecutar(QStringLiteral("INSERT INTO temas (numero, titulo, autor, formato_referencia) VALUES (?, ?, ?, ?)"), valores, &tema.id);
 }
 
 bool BaseDatos::guardarTemas(QVector<Tema> &nuevos, const QVector<int> &borrados)
 {
+    m_conflicto = false;
     QHash<int, int> numeroAntes;   // id del tema -> número que tenía
     for (const Tema &t : temas())
         numeroAntes.insert(t.id, t.numero);
-    Transaccion transaccion(m_db);
+    Transaccion transaccion(*this);
     for (int id : borrados)
         if (!borrarTema(id))
             return false;
@@ -516,7 +750,8 @@ bool BaseDatos::guardarTemas(QVector<Tema> &nuevos, const QVector<int> &borrados
             if (renumerar(q.value(1).toString()) != q.value(1).toString())
                 enlaces.append({q.value(0).toInt(), renumerar(q.value(1).toString())});
         for (const auto &e : enlaces)
-            if (!ejecutar(QStringLiteral("UPDATE preguntas SET pseudo_con = ? WHERE id = ?"), {e.second, e.first}))
+            if (!ejecutar(QStringLiteral("UPDATE preguntas SET pseudo_con = ?, revision = revision + 1 WHERE id = ?"),
+                          {e.second, e.first}))
                 return false;
         struct Registrada
         {
@@ -555,10 +790,8 @@ bool BaseDatos::guardarTemas(QVector<Tema> &nuevos, const QVector<int> &borrados
         if (!guardarRepartos(renumerados) || !guardarUltimoReparto(renumerar(ultimoReparto())))
             return false;
     }
-    if (!transaccion.confirmar()) {
-        m_error = m_db.lastError().text();
+    if (!transaccion.confirmar())
         return false;
-    }
     nuevos = guardados;
     return true;
 }
@@ -574,15 +807,31 @@ int BaseDatos::contarPreguntas(int temaId)
     return q.next() ? q.value(0).toInt() : 0;
 }
 
-QVector<Pregunta> BaseDatos::preguntas()
+QVector<Pregunta> BaseDatos::preguntas(bool *ok)
+{
+    return leerPreguntas(0, ok);
+}
+
+bool BaseDatos::pregunta(int id, Pregunta *p)
+{
+    const QVector<Pregunta> leida = leerPreguntas(id, nullptr);
+    if (leida.isEmpty())
+        return false;
+    *p = leida.first();
+    return true;
+}
+
+QVector<Pregunta> BaseDatos::leerPreguntas(int id, bool *ok)
 {
     QVector<Pregunta> res;
-    QSqlQuery q = consultar(QStringLiteral(
+    const QString columnas = QStringLiteral(
         "SELECT p.id, p.tema_id, t.numero, p.numero, p.variante, p.old, p.estado, p.revisar,"
         " p.enunciado, p.opcion_a, p.opcion_b, p.opcion_c, p.opcion_d, p.correcta,"
-        " p.referencia, p.explicacion, p.notas, p.pseudo_con, p.imagen, p.verificada"
-        " FROM preguntas p JOIN temas t ON t.id = p.tema_id"
-        " ORDER BY t.numero, p.numero, p.variante"));
+        " p.referencia, p.explicacion, p.notas, p.pseudo_con, p.imagen, p.verificada, p.revision"
+        " FROM preguntas p JOIN temas t ON t.id = p.tema_id");
+    QSqlQuery q = id ? consultar(columnas + QStringLiteral(" WHERE p.id = ?"), {id})
+                     : consultar(columnas + QStringLiteral(" ORDER BY t.numero, p.numero, p.variante"));
+    bool leidas = q.isActive();
     while (q.next()) {
         Pregunta p;
         p.id = q.value(0).toInt();
@@ -603,55 +852,88 @@ QVector<Pregunta> BaseDatos::preguntas()
         p.pseudoCon = q.value(17).toString();
         p.imagen = q.value(18).toByteArray();
         p.verificada = q.value(19).toBool();
+        p.revision = q.value(20).toInt();
         res.append(p);
     }
     // Quiénes ha verificado cada una, por orden alfabético.
     QHash<int, QStringList> verificadoresDe;
-    q = consultar(QStringLiteral("SELECT c.pregunta_id, v.nombre FROM verificaciones c JOIN verificadores v ON v.id = c.verificador_id"
-                                 " ORDER BY v.nombre COLLATE NOCASE"));
+    const QString verificaciones = QStringLiteral(
+        "SELECT c.pregunta_id, v.nombre FROM verificaciones c JOIN verificadores v ON v.id = c.verificador_id");
+    q = id ? consultar(verificaciones + QStringLiteral(" WHERE c.pregunta_id = ?"), {id}) : consultar(verificaciones);
+    leidas = leidas && q.isActive();
     while (q.next())
         verificadoresDe[q.value(0).toInt()] << q.value(1).toString();
-    for (Pregunta &p : res)
+    for (Pregunta &p : res) {
         p.verificadores = verificadoresDe.value(p.id);
+        ordenarNombres(p.verificadores);
+    }
+    if (ok)
+        *ok = leidas;
     return res;
 }
 
 bool BaseDatos::guardarPregunta(Pregunta &p)
 {
+    m_conflicto = false;
     QVariantList valores{p.temaId, p.numero, texto(p.variante), p.old ? 1 : 0, texto(p.estado), p.revisar ? 1 : 0, texto(p.enunciado)};
     for (int i = 0; i < 4; ++i)
         valores << texto(p.opciones.value(i));
     valores << QString(Pregunta::letraMayuscula(p.correcta)) << texto(p.referencia) << texto(p.explicacion) << texto(p.notas)
             << texto(p.pseudoCon) << (p.imagen.isEmpty() ? QVariant(QMetaType(QMetaType::QByteArray)) : QVariant(p.imagen))
             << (p.verificada ? 1 : 0);
-    const bool ok = p.id == 0
-                        ? ejecutar(QStringLiteral("INSERT INTO preguntas (tema_id, numero, variante, old, estado, revisar, enunciado,"
-                                                  " opcion_a, opcion_b, opcion_c, opcion_d, correcta, referencia, explicacion, notas,"
-                                                  " pseudo_con, imagen, verificada) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
-                                   valores, &p.id)
-                        : ejecutar(QStringLiteral("UPDATE preguntas SET tema_id=?, numero=?, variante=?, old=?, estado=?, revisar=?,"
-                                                  " enunciado=?, opcion_a=?, opcion_b=?, opcion_c=?, opcion_d=?, correcta=?,"
-                                                  " referencia=?, explicacion=?, notas=?, pseudo_con=?, imagen=?, verificada=?"
-                                                  " WHERE id=?"),
-                                   valores << p.id);
-    if (!ok && m_error.contains(QLatin1String("UNIQUE")))
+    // La pregunta y sus verificadores, de una vez.
+    Transaccion transaccion(*this);
+    bool ok;
+    int revision = 1;   // la de una pregunta nueva (la columna empieza en 1)
+    if (p.id == 0) {
+        ok = ejecutar(QStringLiteral("INSERT INTO preguntas (tema_id, numero, variante, old, estado, revisar, enunciado,"
+                                     " opcion_a, opcion_b, opcion_c, opcion_d, correcta, referencia, explicacion, notas,"
+                                     " pseudo_con, imagen, verificada) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+                      valores, &p.id);
+    } else {
+        // Si se sabe la revisión que tenía al leerla, solo si nadie la ha cambiado desde entonces.
+        QString sql = QStringLiteral("UPDATE preguntas SET tema_id=?, numero=?, variante=?, old=?, estado=?, revisar=?,"
+                                     " enunciado=?, opcion_a=?, opcion_b=?, opcion_c=?, opcion_d=?, correcta=?,"
+                                     " referencia=?, explicacion=?, notas=?, pseudo_con=?, imagen=?, verificada=?,"
+                                     " revision = revision + 1 WHERE id=?");
+        valores << p.id;
+        if (p.revision > 0) {
+            sql += QStringLiteral(" AND revision=?");
+            valores << p.revision;
+        }
+        int filas = 0;
+        ok = ejecutar(sql, valores, nullptr, &filas);
+        if (ok && filas == 0 && p.revision > 0) {
+            m_conflicto = true;
+            m_error = tr("Otra persona ha cambiado o borrado la pregunta %1 mientras tanto.").arg(p.codigoCompleto());
+            return false;
+        }
+        if (ok && p.revision > 0) {
+            revision = p.revision + 1;
+        } else if (ok) {
+            QSqlQuery q = consultar(QStringLiteral("SELECT revision FROM preguntas WHERE id = ?"), {p.id});
+            revision = q.next() ? q.value(0).toInt() : 0;
+        }
+    }
+    if (!ok && esDuplicado(m_error, m_codigoError))
         m_error = tr("Ya existe una pregunta %1 en ese tema.").arg(p.codigo());
     if (!p.verificada)
         p.verificadores.clear();
-    return ok && ponerVerificadores(p.id, p.verificadores);
+    if (!ok || !ponerVerificadores(p.id, p.verificadores) || !transaccion.confirmar())
+        return false;
+    p.revision = revision;
+    return true;
 }
 
 bool BaseDatos::guardarPreguntas(QVector<Pregunta> &preguntas)
 {
     QVector<Pregunta> guardadas = preguntas;   // si falla, las de 'preguntas' no se quedan con un id que no existe
-    Transaccion transaccion(m_db);
+    Transaccion transaccion(*this);
     for (Pregunta &p : guardadas)
         if (!guardarPregunta(p))
             return false;
-    if (!transaccion.confirmar()) {
-        m_error = m_db.lastError().text();
+    if (!transaccion.confirmar())
         return false;
-    }
     preguntas = guardadas;
     return true;
 }
@@ -678,8 +960,9 @@ bool BaseDatos::ponerVerificadores(int preguntaId, const QStringList &nombres)
         if (texto(nombre).trimmed().isEmpty())
             continue;
         const int id = idVerificador(texto(nombre).trimmed());
-        if (id == 0 || !ejecutar(QStringLiteral("INSERT OR IGNORE INTO verificaciones (pregunta_id, verificador_id) VALUES (?, ?)"),
-                                 {preguntaId, id}))
+        if (id == 0
+            || !ejecutar(QStringLiteral("INSERT INTO verificaciones (pregunta_id, verificador_id) VALUES (?, ?) ON CONFLICT DO NOTHING"),
+                         {preguntaId, id}))
             return false;
     }
     return true;
@@ -688,9 +971,10 @@ bool BaseDatos::ponerVerificadores(int preguntaId, const QStringList &nombres)
 QStringList BaseDatos::verificadores()
 {
     QStringList res;
-    QSqlQuery q = consultar(QStringLiteral("SELECT nombre FROM verificadores ORDER BY nombre COLLATE NOCASE"));
+    QSqlQuery q = consultar(QStringLiteral("SELECT nombre FROM verificadores"));
     while (q.next())
         res << q.value(0).toString();
+    ordenarNombres(res);
     return res;
 }
 
@@ -721,21 +1005,32 @@ bool BaseDatos::cambiarNombreVerificador(const QString &antes, const QString &de
             return false;
         }
     }
+    Transaccion transaccion(*this);
     QStringList ultimos = ultimosVerificadores();
     if (ultimos.contains(antes)) {
         ultimos.replace(ultimos.indexOf(antes), n);
         if (!guardarUltimosVerificadores(ultimos))
             return false;
     }
-    return ejecutar(QStringLiteral("UPDATE verificadores SET nombre = ? WHERE nombre = ?"), {n, antes});
+    // Cambia lo que se ve de la verificación de sus preguntas: les sube la revisión.
+    return ejecutar(QStringLiteral("UPDATE preguntas SET revision = revision + 1 WHERE id IN (SELECT c.pregunta_id FROM"
+                                   " verificaciones c JOIN verificadores v ON v.id = c.verificador_id WHERE v.nombre = ?)"),
+                    {antes})
+           && ejecutar(QStringLiteral("UPDATE verificadores SET nombre = ? WHERE nombre = ?"), {n, antes})
+           && transaccion.confirmar();
 }
 
 bool BaseDatos::borrarVerificador(const QString &nombre)
 {
+    Transaccion transaccion(*this);
     QStringList ultimos = ultimosVerificadores();
     if (ultimos.removeAll(nombre) && !guardarUltimosVerificadores(ultimos))
         return false;
-    return ejecutar(QStringLiteral("DELETE FROM verificadores WHERE nombre = ?"), {nombre});
+    return ejecutar(QStringLiteral("UPDATE preguntas SET revision = revision + 1 WHERE id IN (SELECT c.pregunta_id FROM"
+                                   " verificaciones c JOIN verificadores v ON v.id = c.verificador_id WHERE v.nombre = ?)"),
+                    {nombre})
+           && ejecutar(QStringLiteral("DELETE FROM verificadores WHERE nombre = ?"), {nombre})
+           && transaccion.confirmar();
 }
 
 int BaseDatos::preguntasVerificadasPor(const QString &nombre)
@@ -746,25 +1041,58 @@ int BaseDatos::preguntasVerificadasPor(const QString &nombre)
     return q.next() ? q.value(0).toInt() : 0;
 }
 
-bool BaseDatos::guardarVerificacion(int preguntaId, bool verificada, const QStringList &verificadores)
+bool BaseDatos::guardarVerificacion(Pregunta &p)
 {
-    Pregunta p;
-    p.id = preguntaId;
-    p.verificada = verificada;
-    p.verificadores = verificadores;
-    return guardarVerificaciones({p});
+    QVector<Pregunta> una{p};
+    if (!guardarVerificaciones(una))
+        return false;
+    p = una.first();
+    return true;
 }
 
-bool BaseDatos::guardarVerificaciones(const QVector<Pregunta> &preguntas)
+bool BaseDatos::guardarVerificaciones(QVector<Pregunta> &preguntas)
 {
-    Transaccion transaccion(m_db);
-    for (const Pregunta &p : preguntas)
-        if (!ejecutar(QStringLiteral("UPDATE preguntas SET verificada = ? WHERE id = ?"), {p.verificada ? 1 : 0, p.id})
-            || !ponerVerificadores(p.id, p.verificada ? p.verificadores : QStringList()))
+    m_conflicto = false;
+    QVector<int> revisiones;   // las nuevas, en el orden de 'preguntas'
+    QStringList cambiadas;     // las que otra persona ha cambiado o borrado
+    Transaccion transaccion(*this);
+    for (const Pregunta &p : std::as_const(preguntas)) {
+        QString sql = QStringLiteral("UPDATE preguntas SET verificada = ?, revision = revision + 1 WHERE id = ?");
+        QVariantList valores{p.verificada ? 1 : 0, p.id};
+        if (p.revision > 0) {
+            sql += QStringLiteral(" AND revision = ?");
+            valores << p.revision;
+        }
+        int filas = 0;
+        if (!ejecutar(sql, valores, nullptr, &filas))
             return false;
-    if (!transaccion.confirmar()) {
-        m_error = m_db.lastError().text();
+        if (filas == 0 && p.revision > 0) {
+            cambiadas << p.codigoCompleto();
+            continue;
+        }
+        if (!ponerVerificadores(p.id, p.verificada ? p.verificadores : QStringList()))
+            return false;
+        int revision = p.revision + 1;
+        if (p.revision <= 0) {
+            QSqlQuery q = consultar(QStringLiteral("SELECT revision FROM preguntas WHERE id = ?"), {p.id});
+            revision = q.next() ? q.value(0).toInt() : 0;
+        }
+        revisiones << revision;
+    }
+    if (!cambiadas.isEmpty()) {
+        m_conflicto = true;
+        m_error = cambiadas.size() == 1
+                      ? tr("Otra persona ha cambiado o borrado la pregunta %1 mientras tanto.").arg(cambiadas.first())
+                      : tr("Otras personas han cambiado o borrado estas preguntas mientras tanto: %1.")
+                            .arg(cambiadas.join(QStringLiteral(", ")));
         return false;
+    }
+    if (!transaccion.confirmar())
+        return false;
+    for (int i = 0; i < preguntas.size(); ++i) {
+        preguntas[i].revision = revisiones.at(i);
+        if (!preguntas[i].verificada)
+            preguntas[i].verificadores.clear();
     }
     return true;
 }
@@ -806,25 +1134,115 @@ int BaseDatos::idTema(const Tema &t, bool actualizar)
     return guardarTema(nuevo) ? nuevo.id : 0;
 }
 
+QString BaseDatos::carpetaCopiasServidor()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/copias");
+}
+
 QString BaseDatos::copiaSeguridad()
 {
     const QFileInfo info(m_ruta);
-    const QDir carpeta(info.absolutePath() + QStringLiteral("/copias"));
+    const QDir carpeta(m_servidor ? carpetaCopiasServidor() : info.absolutePath() + QStringLiteral("/copias"));
     if (!carpeta.mkpath(QStringLiteral("."))) {
         m_error = tr("No se puede crear la carpeta %1").arg(carpeta.absolutePath());
         return {};
     }
-    const QString base = info.completeBaseName() + QLatin1Char('_')
-                         + QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HHmmss"));
-    const QString extension = info.suffix().isEmpty() ? QStringLiteral("db") : info.suffix();
+    const QString base = nombre() + QLatin1Char('_') + QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HHmmss"));
+    const QString extension = m_servidor || info.suffix().isEmpty() ? QStringLiteral("db") : info.suffix();
     QString destino = carpeta.filePath(QStringLiteral("%1.%2").arg(base, extension));
     for (int i = 2; QFileInfo::exists(destino); ++i)
         destino = carpeta.filePath(QStringLiteral("%1_%2.%3").arg(base).arg(i).arg(extension));
+    if (m_servidor) {
+        // La de un servidor, en un fichero SQLite de este ordenador.
+        BaseDatos copia;
+        if (!copia.abrir(destino) || !copiarEn(copia)) {
+            if (m_error.isEmpty())
+                m_error = copia.ultimoError();
+            copia.cerrar();
+            QFile::remove(destino);
+            return {};
+        }
+        return destino;
+    }
     // VACUUM INTO copia la base de datos entera y coherente aunque esté abierta (SQLite ≥ 3.27). No admite
     // transacción abierta ni que el destino exista.
     if (!ejecutar(QStringLiteral("VACUUM INTO ?"), {destino}))
         return {};
     return destino;
+}
+
+bool BaseDatos::vacio()
+{
+    QSqlQuery q = consultar(QStringLiteral("SELECT (SELECT COUNT(*) FROM temas) + (SELECT COUNT(*) FROM preguntas)"
+                                           " + (SELECT COUNT(*) FROM examenes_registrados)"));
+    return q.next() && q.value(0).toInt() == 0;
+}
+
+bool BaseDatos::copiarEn(BaseDatos &destino)
+{
+    m_error.clear();
+    if (!abierta() || !destino.abierta()) {
+        m_error = tr("El banco no está abierto.");
+        return false;
+    }
+    if (!destino.vacio()) {
+        m_error = tr("El banco de destino no está vacío: %1").arg(destino.descripcion());
+        return false;
+    }
+    // Todo lo que se lee, de una vez (en un servidor, sin ver los cambios que hagan otros mientras tanto).
+    Transaccion lectura(*this);
+    if (m_servidor && lectura.exterior()
+        && !ejecutar(QStringLiteral("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")))
+        return false;
+    Transaccion escritura(destino);
+    for (const QString &tabla : kTablas) {
+        // Las columnas que tienen los dos (las tablas son las mismas, pero por si uno es de otra versión).
+        const QSqlRecord columnasDestino = destino.m_db.record(tabla);
+        QSqlQuery q = consultar(QStringLiteral("SELECT * FROM %1").arg(tabla));
+        if (!q.isActive())
+            return false;
+        QStringList columnas;
+        QVector<int> indices;
+        for (int i = 0; i < q.record().count(); ++i)
+            if (columnasDestino.contains(q.record().fieldName(i))) {
+                columnas << q.record().fieldName(i);
+                indices << i;
+            }
+        QSqlQuery insertar(destino.m_db);
+        const QString sql = QStringLiteral("INSERT INTO %1 (%2) VALUES (%3)")
+                                .arg(tabla, columnas.join(QStringLiteral(", ")),
+                                     QStringList(columnas.size(), QStringLiteral("?")).join(QStringLiteral(", ")));
+        if (!insertar.prepare(sql)) {
+            m_error = insertar.lastError().text();
+            return false;
+        }
+        const int clave = int(columnas.indexOf(QStringLiteral("clave")));
+        while (q.next()) {
+            if (tabla == QLatin1String("ajustes") && kAjustesDelSitio.contains(q.value(indices.at(clave)).toString()))
+                continue;
+            for (int i = 0; i < indices.size(); ++i)
+                insertar.bindValue(i, q.value(indices.at(i)));
+            if (!insertar.exec()) {
+                m_error = tr("No se ha podido copiar la tabla %1: %2").arg(tabla, insertar.lastError().text());
+                return false;
+            }
+        }
+    }
+    // En PostgreSQL, las claves que se numeran solas siguen por donde iban en el banco de origen.
+    if (destino.m_servidor)
+        for (const QString &tabla : kTablasConId)
+            if (!destino.ejecutar(QStringLiteral("SELECT setval(pg_get_serial_sequence('%1', 'id'),"
+                                                 " (SELECT COALESCE(MAX(id), 0) + 1 FROM %1), false)")
+                                      .arg(tabla))) {
+                m_error = destino.ultimoError();
+                return false;
+            }
+    if (!escritura.confirmar()) {
+        m_error = destino.ultimoError();
+        return false;
+    }
+    lectura.confirmar();
+    return true;
 }
 
 int BaseDatos::importarJson(const QString &ruta, bool reemplazar, QString *copia, ResumenVerificacion *verificacion)
@@ -900,7 +1318,7 @@ int BaseDatos::importarJson(const QString &ruta, bool reemplazar, QString *copia
         return -1;
     };
 
-    Transaccion transaccion(m_db);
+    Transaccion transaccion(*this);
     if (reemplazar && !(ejecutar(QStringLiteral("DELETE FROM preguntas")) && ejecutar(QStringLiteral("DELETE FROM temas"))))
         return fallo();
 
@@ -934,10 +1352,8 @@ int BaseDatos::importarJson(const QString &ruta, bool reemplazar, QString *copia
         }
         ++n;
     }
-    if (!transaccion.confirmar()) {
-        m_error = m_db.lastError().text();
+    if (!transaccion.confirmar())
         return fallo();
-    }
     if (copia)
         *copia = rutaCopia;
     if (verificacion)
@@ -1005,15 +1421,39 @@ int BaseDatos::importarVerificaciones(const QString &ruta, ResumenVerificacion *
     return r.anadidas;
 }
 
+QString BaseDatos::claveDeCadaPersona(const QString &clave) const
+{
+    if (!m_servidor || !kAjustesDeCadaPersona.contains(clave))
+        return {};
+    return QStringLiteral("bancosEnServidores/%1/%2").arg(m_conexion.clave(), clave);
+}
+
 QString BaseDatos::ajuste(const QString &clave, const QString &porDefecto)
 {
+    const QString dePersona = claveDeCadaPersona(clave);
+    if (!dePersona.isEmpty()) {
+        QSettings s;
+        if (s.contains(dePersona))
+            return s.value(dePersona).toString();
+        // El JSON enlazado de un banco de un servidor es el que cada persona tenga en su ordenador; los demás, mientras
+        // no tenga los suyos, los del banco (los de antes de pasarlo al servidor).
+        if (kAjustesDelSitio.contains(clave))
+            return porDefecto;
+    }
     QSqlQuery q = consultar(QStringLiteral("SELECT valor FROM ajustes WHERE clave = ?"), {clave});
     return q.next() ? q.value(0).toString() : porDefecto;
 }
 
 bool BaseDatos::guardarAjuste(const QString &clave, const QString &valor)
 {
-    return ejecutar(QStringLiteral("INSERT OR REPLACE INTO ajustes (clave, valor) VALUES (?, ?)"), {clave, valor});
+    const QString dePersona = claveDeCadaPersona(clave);
+    if (!dePersona.isEmpty()) {
+        QSettings().setValue(dePersona, valor);
+        return true;
+    }
+    return ejecutar(QStringLiteral("INSERT INTO ajustes (clave, valor) VALUES (?, ?)"
+                                   " ON CONFLICT (clave) DO UPDATE SET valor = excluded.valor"),
+                    {clave, valor});
 }
 
 QString BaseDatos::asignatura()
@@ -1079,16 +1519,18 @@ bool BaseDatos::guardarOpciones(const QVariantMap &opciones)
 
 QString BaseDatos::jsonEnlazado()
 {
-    const QString relativa = ajuste(QStringLiteral("json_enlazado"));
-    if (relativa.isEmpty())
+    const QString guardada = ajuste(QStringLiteral("json_enlazado"));
+    if (guardada.isEmpty())
         return {};
-    return QDir::cleanPath(QDir(QFileInfo(m_ruta).absolutePath()).absoluteFilePath(relativa));
+    // Relativa a la carpeta del fichero del banco; la de un banco de un servidor, entera.
+    return QDir::cleanPath(QDir(carpeta()).absoluteFilePath(guardada));
 }
 
 bool BaseDatos::enlazarJson(const QString &ruta)
 {
-    const QDir carpeta(QFileInfo(m_ruta).absolutePath());
-    return guardarAjuste(QStringLiteral("json_enlazado"), carpeta.relativeFilePath(QFileInfo(ruta).absoluteFilePath()));
+    const QString absoluta = QFileInfo(ruta).absoluteFilePath();
+    return guardarAjuste(QStringLiteral("json_enlazado"),
+                         m_servidor ? absoluta : QDir(QFileInfo(m_ruta).absolutePath()).relativeFilePath(absoluta));
 }
 
 bool BaseDatos::jsonAutomatico()
@@ -1184,9 +1626,14 @@ QStringList BaseDatos::diferenciasConJson(const QString &ruta)
 
 bool BaseDatos::exportarJson(const QString &ruta)
 {
-    const QVector<Pregunta> todas = preguntas();
+    // Si no se puede leer (con un servidor, se ha perdido la conexión), no se escribe un JSON sin preguntas.
+    bool leidas = false, leidos = false;
+    const QVector<Pregunta> todas = preguntas(&leidas);
+    const QVector<Tema> todos = temas(&leidos);
+    if (!leidas || !leidos)
+        return false;
     QJsonArray jtemas;
-    for (const Tema &t : temas()) {
+    for (const Tema &t : todos) {
         QJsonArray jpreguntas;
         for (const Pregunta &p : todas)
             if (p.temaId == t.id)
@@ -1223,7 +1670,7 @@ bool BaseDatos::registrarExamenes(const QVector<Modelo> &modelos, const DatosCon
                                   const QStringList &sustituidos)
 {
     const QString ahora = QDateTime::currentDateTime().toString(Qt::ISODate);
-    Transaccion transaccion(m_db);
+    Transaccion transaccion(*this);
     for (const QString &nombre : sustituidos)
         if (!ejecutar(QStringLiteral("DELETE FROM examenes_registrados WHERE anio = ? AND convocatoria = ? AND nombre = ?"),
                       {datos.anio, texto(datos.convocatoria), texto(nombre)}))
@@ -1254,11 +1701,7 @@ bool BaseDatos::registrarExamenes(const QVector<Modelo> &modelos, const DatosCon
                 return false;
         }
     }
-    if (!transaccion.confirmar()) {
-        m_error = m_db.lastError().text();
-        return false;
-    }
-    return true;
+    return transaccion.confirmar();
 }
 
 QVector<ExamenRegistrado> BaseDatos::examenesRegistrados()

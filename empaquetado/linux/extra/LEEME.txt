@@ -18,6 +18,9 @@ Necesita Linux de 64 bits (x86-64) de 2022 o posterior, por ejemplo Ubuntu 22.04
 4. Para ver cómo se usa, pulse F1 o abra Ayuda → Manual de uso. El idioma del programa (castellano o inglés) se
    cambia en Editar → Idioma.
 
+El banco también puede estar en un servidor PostgreSQL, para trabajar en él varias personas a la vez (Archivo →
+Conectarse a un banco en un servidor): el paquete lleva lo que necesita para ello.
+
 La ruta del último banco abierto y las opciones se guardan en ~/.config/UNED/GeneradorExamenes.conf.
 Para pasar a una versión nueva, borre esta carpeta y descomprima la nueva: la configuración se conserva.
 

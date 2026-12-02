@@ -46,6 +46,9 @@ struct Pregunta
     // un examen. Quiénes la han verificado, por su nombre (ver BaseDatos::verificadores()); sin verificar, ninguno.
     bool verificada = false;
     QStringList verificadores;
+    // Número de revisión en el banco, que sube con cada cambio: al guardar, si ya no es el mismo, otra persona la ha
+    // cambiado mientras tanto (ver BaseDatos::guardarPregunta()). 0: no se sabe (la de un JSON), y no se comprueba.
+    int revision = 0;
 
     QString codigo() const { return QString::number(numero) + variante; }
     QString codigoCompleto() const { return QStringLiteral("T%1-%2").arg(temaNumero).arg(codigo()); }

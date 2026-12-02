@@ -54,6 +54,8 @@ Then the topics are created in <i>Edit → Topics…</i> (see <a href="#temas">T
 </ul>
 <p>The status bar, at the bottom, shows which bank is open, how many topics and questions it has and how many of
 those questions are active. The window title includes the name of its subject.</p>
+<p>The bank can also be on a server, so that several people can work on it at the same time, each from their own
+computer: see <a href="#servidor">A bank on a server, for several people</a>.</p>
 
 <table width="100%" cellpadding="8" cellspacing="0"><tr><td bgcolor="#e7f1fb" style="color: #0b3c6b; border-color: #b6d4f2">
 The whole bank is in that single file, including the subject name, the distributions of questions per topic, the
@@ -892,8 +894,9 @@ be from before it was verified, and adds the people the JSON names. If it has ch
 the JSON or, if the JSON does not state it (one written by hand or by an AI), it becomes not verified: what was
 verified was a different text. When it has finished, the program says how many verifications were kept, added or
 removed.</p>
-<p>Each computer has its own copy of the bank: what is verified on one does not appear on another. To bring together
-the work done on two copies (for example, at home and at work), export the JSON on one (<i>File → Export questions
+<p>With a bank in a file, each computer has its own copy: what is verified on one does not appear on another (with a
+bank on a server, on the other hand, everyone works on the same one: see <a href="#servidor">A bank on a server, for
+several people</a>). To bring together the work done on two copies (for example, at home and at work), export the JSON on one (<i>File → Export questions
 (JSON)…</i>) and, on the other, use <i>File → Import verifications (JSON)…</i>: it adds its verifications to the
 questions that are the same in both, combining the people, without changing anything else or removing any. First it
 saves a <a href="#copias">backup</a>, and when it has finished it says which ones it has not touched because they are
@@ -1093,6 +1096,9 @@ date and time in its name (<tt>copias/preguntas_2026-10-22_153045.db</tt>), and 
 has saved it. If the import fails, the database does not change and the copy is deleted.</p>
 <p>To go back, open the copy with <i>File → Open question bank…</i> or, with the program closed, copy it over the
 bank.</p>
+<p>With a bank on a server, the copy is saved in a file on this computer, in the program’s data folder (the message
+shown before importing says which one). Besides, <i>File → Save a copy of the bank to a file…</i> saves a copy of the
+whole bank whenever you want, whether it is on a server or in a file.</p>
 
 <h3><a name="docx"></a>From the questions document</h3>
 <p>When the teaching team publishes a new version of the Word document of questions, the person who maintains the
@@ -1106,6 +1112,88 @@ code, and imports it with
 <tr><td><tt>MEJORAR</tt>, <tt>REFINAR</tt>, <tt>DEFINIR …</tt></td><td>Flagged for review.</td></tr>
 <tr><td><tt>PSEUDORREPETIDA … TEMA1 preg 7</tt></td><td>Linked as a pseudo-duplicate of <tt>T1-7</tt>.</td></tr>
 </table>
+
+<!-- ======================================================================================================= -->
+<h2><a name="servidor"></a>A bank on a server, for several people</h2>
+
+<p>So that several people can work on the same bank at the same time (for example, the teaching team verifying the
+questions, each from their own computer), the bank can be on a PostgreSQL database server instead of in a file.
+Everyone sees the same bank: what one person verifies, corrects or records, the others see within a few seconds,
+without doing anything.</p>
+<p>Working with a file is still the same as always: a bank on a server is one more possibility, and you can switch
+between them whenever you like.</p>
+
+<h3><a name="servidor-conectar"></a>Connecting</h3>
+<p><i>File → Connect to a bank on a server…</i> (or, when starting without a bank, <b>Connect to a server…</b>) asks
+for the connection details, which are provided by the server’s administrator:</p>
+<ul>
+<li><b>Server</b> and <b>Port</b>: the name (or address) of the server and its port, almost always 5432.</li>
+<li><b>Database</b>: the bank’s database on the server. Each subject has its own.</li>
+<li><b>User</b> and <b>Password</b>: each person’s own.</li>
+<li><b>Encryption</b>: whether the connection is encrypted. <b>If the server supports it</b> is almost always fine;
+if the server’s administrator asks for it, <b>Always</b> or <b>Always, verifying the server’s certificate</b>.</li>
+<li><b>Remember the password on this computer</b>: saves it in your user’s PostgreSQL password file
+(<tt>~/.pgpass</tt> on Linux and macOS, <tt>%APPDATA%\postgresql\pgpass.conf</tt> on Windows), which only you can
+read, so that you do not have to type it every time. If you untick the box and connect, it is forgotten.</li>
+</ul>
+<p>If it cannot connect, the dialog stays open and says why (the password, the server name, the university’s private
+network…), and the bank that was open stays open. Once connected, the program opens that bank every time it starts,
+as it would with a file; if one day it cannot connect, it asks for the connection details again and lets you open
+another bank.</p>
+<p>The status bar and <i>Help → About…</i> say which bank you are connected to and with which user, such as
+“subject_bank on server.university.edu (person)”.</p>
+
+<h3><a name="servidor-pasar"></a>Moving a bank to the server</h3>
+<p>The server’s administrator creates the bank’s database, empty. The first time someone connects to it, the program
+prepares its tables and, since it is empty, offers to copy into it the bank that was open: its topics, its questions
+with their verification, the verifiers, the exam session history and its options. The bank that was open does not
+change. If it is not copied, the program asks for the name of the subject, as with a new bank, and the questions can
+be imported later from a JSON file.</p>
+
+<h3><a name="servidor-varios"></a>Several people at the same time</h3>
+<ul>
+<li>What someone else changes (a question corrected or verified, a topic, a recorded exam session) appears by itself
+in the list, in the card and in the verification marks of the exams in the window, and the status bar says so. If a
+dialog is open at that moment (the editor, <b>Verify…</b>), it is updated when the dialog is closed.</li>
+<li>If two people change the same question at the same time, nothing is lost without warning. When you save in the
+editor a question that someone else has changed in the meantime, the program says what has changed (the question
+text, the options, the verification…) and lets you choose: <b>Save mine anyway</b> (the other person’s changes are
+lost), <b>Continue editing</b> or <b>Discard mine</b> (and keep theirs). If the other person has deleted it, <b>Save it
+again</b> creates it again.</li>
+<li>In <b>Verify…</b>, if someone else has changed the question being shown, the verification is not saved: the
+question is shown as it now is in the bank, so that you can review it again. When marking all the questions in the
+list as verified, if any of them has changed none is marked, and the list is updated.</li>
+<li>What belongs to each person is not shared: the last distribution of questions per topic, the last verifiers
+ticked, the linked JSON (and whether it is kept up to date) and the export folders are saved in each computer’s
+settings. The other options of the <b>Generate exam</b> tab belong to the bank and are shared by everyone; when
+saving them, each person only writes the ones they have changed, without overwriting those changed by someone
+else.</li>
+<li><b>Replace all</b>, when importing a JSON file, deletes the bank for everyone: use it in agreement with the
+others.</li>
+</ul>
+
+<h3><a name="servidor-copias"></a>Copies and working offline</h3>
+<ul>
+<li><i>File → Save a copy of the bank to a file…</i> saves the whole bank in a <tt>.db</tt> file on this computer.
+It serves as a backup and for working offline: open it with <i>File → Open question bank…</i>. Changes made in it do
+not reach the server by themselves: to take the verifications there, export its JSON and import them into the one on
+the server with <i>File → Import verifications (JSON)…</i>; to take questions there, import that JSON with
+<b>Add/update</b>.</li>
+<li>Before importing a JSON file into a bank on the server, the <a href="#copias">backup</a> is saved in a file on
+this computer.</li>
+<li>Backups of the server itself are the job of its administrator.</li>
+</ul>
+
+<h3><a name="servidor-requisitos"></a>What is needed</h3>
+<p>A server with PostgreSQL 12 or later that can be reached from the team’s computers (from outside the university,
+perhaps through its private network), with a database for each bank and a user for each person. The document
+<tt>docs/servidor_postgresql.md</tt>, which comes with the program’s source code, explains to the server’s
+administrator how to prepare it.</p>
+<p>The program also needs Qt’s PostgreSQL driver. The program’s packages for Windows and Linux include it (on Windows,
+Microsoft’s Visual C++ library is also needed, which almost every Windows has: see its <tt>LEEME.txt</tt>); the macOS
+one does not yet. If the program has been built by hand on Linux, it has to be installed (on Debian and Ubuntu, the
+<tt>libqt6sql6-psql</tt> package). If it is missing, the connection dialog says so, and so does
+<tt>GeneradorExamenes --postgresql</tt>, from the command line.</p>
 
 <!-- ======================================================================================================= -->
 <h2><a name="moodle"></a>Exporting to Moodle</h2>
@@ -1135,7 +1223,8 @@ size and the interface language. What depends on the subject goes with each bank
 <a href="#asignaturas">Several subjects</a>): the subject name, the exam language, the distributions of questions per
 topic, the instructions, what goes in the header and in the footer, the list of exams, the options, the scoring, the
 verifiers and the exports folder; the settings file only
-keeps a copy of those of the last bank opened. The file is located at:</p>
+keeps a copy of those of the last bank opened. With a bank on a server, the settings file also keeps what belongs to
+each person (see <a href="#servidor-varios">Several people at the same time</a>). The file is located at:</p>
 <ul>
 <li>Linux: <tt>~/.config/UNED/GeneradorExamenes.conf</tt></li>
 <li>Windows: <tt>%APPDATA%\UNED\GeneradorExamenes.ini</tt></li>
@@ -1153,7 +1242,8 @@ the program, and the <b>About Qt…</b> button opens Qt’s own dialog.</p>
 <p>On Windows, to move to a new version of the program, delete its folder and unzip the new one: the settings are
 kept.</p>
 <p>From the command line you can specify the bank to open: <tt>GeneradorExamenes path/to/bank.db</tt>.
-If it does not exist, it is created. With <tt>--comprobar</tt>, JSON files of questions are checked without opening
+If it does not exist, it is created. A bank on a server is given by its address:
+<tt>GeneradorExamenes postgresql://user@server:5432/database</tt>. With <tt>--comprobar</tt>, JSON files of questions are checked without opening
 the program (see <a href="#comprobarjson">Checking a JSON file</a>).</p>
 
 <h3><a name="idioma"></a>Language</h3>
@@ -1195,6 +1285,13 @@ the editor.</td></tr>
 <p>The file of the last bank has been moved or renamed, or it is on a disk that is not connected. Click
 <b>Open bank…</b> and find it (the dialog starts in the folder where it was or, if that no longer exists, in the
 nearest one that still exists); from then on the program will open it from its new location.</p>
+
+<h3><a name="problema-servidor"></a>It cannot connect to the bank on the server</h3>
+<p>The connection dialog gives the reason. If the server does not answer and you are outside the university, connect
+to its private network (VPN) first. If it says that the user or the password is not correct, or that you do not have
+permission, ask the server’s administrator. In the meantime, you can work with a copy of the bank in a file (see <a
+href="#servidor-copias">Copies and working offline</a>). If the connection drops while you are working, the program
+reconnects by itself; if it cannot, it says so in the status bar and keeps showing what was there.</p>
 
 <h3><a name="problema-historial"></a>“There is no exam session recorded in the history”</h3>
 <p>While the history is empty, the questions from previous exam sessions are not avoided. If those sessions were held

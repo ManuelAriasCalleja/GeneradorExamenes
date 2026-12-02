@@ -4,7 +4,7 @@
 <context>
     <name>BaseDatos</name>
     <message>
-        <location filename="../src/basedatos.cpp" line="+132"/>
+        <location filename="../src/basedatos.cpp" line="+171"/>
         <source>No se puede abrir %1: %2</source>
         <translation>Cannot open %1: %2</translation>
     </message>
@@ -14,12 +14,43 @@
         <translation>Invalid JSON: %1</translation>
     </message>
     <message>
-        <location line="+491"/>
+        <location line="+143"/>
+        <source>La dirección del banco no es válida: %1</source>
+        <translation>The bank’s address is not valid: %1</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Este programa no puede conectarse a servidores PostgreSQL: falta su controlador (el complemento QPSQL de Qt y la biblioteca libpq).</source>
+        <translation>This program cannot connect to PostgreSQL servers: their driver is missing (Qt’s QPSQL plugin and the libpq library).</translation>
+    </message>
+    <message>
+        <location line="+89"/>
+        <source>Se ha perdido la conexión con el servidor y no se ha podido volver a conectar: %1</source>
+        <translation>The connection to the server was lost and could not be re-established: %1</translation>
+    </message>
+    <message>
+        <location line="+109"/>
+        <source>No se han podido preparar las tablas del banco en el servidor: %1</source>
+        <translation>Could not prepare the bank’s tables on the server: %1</translation>
+    </message>
+    <message>
+        <location line="+178"/>
+        <source>Otra persona ha borrado el tema %1 mientras tanto.</source>
+        <translation>Someone else has deleted topic %1 in the meantime.</translation>
+    </message>
+    <message>
+        <location line="+205"/>
+        <location line="+177"/>
+        <source>Otra persona ha cambiado o borrado la pregunta %1 mientras tanto.</source>
+        <translation>Someone else has changed or deleted question %1 in the meantime.</translation>
+    </message>
+    <message>
+        <location line="-166"/>
         <source>Ya existe una pregunta %1 en ese tema.</source>
         <translation>A question %1 already exists in that topic.</translation>
     </message>
     <message>
-        <location line="+48"/>
+        <location line="+66"/>
         <location line="+14"/>
         <source>Falta el nombre.</source>
         <translation>The name is missing.</translation>
@@ -31,25 +62,45 @@
         <translation>There is already someone called “%1”.</translation>
     </message>
     <message>
-        <location line="+94"/>
+        <location line="+82"/>
+        <source>Otras personas han cambiado o borrado estas preguntas mientras tanto: %1.</source>
+        <translation>Other people have changed or deleted these questions in the meantime: %1.</translation>
+    </message>
+    <message>
+        <location line="+61"/>
         <source>No se puede crear la carpeta %1</source>
         <translation>Cannot create the folder %1</translation>
     </message>
     <message>
-        <location line="+77"/>
-        <location line="+102"/>
+        <location line="+38"/>
+        <source>El banco no está abierto.</source>
+        <translation>The bank is not open.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>El banco de destino no está vacío: %1</source>
+        <translation>The destination bank is not empty: %1</translation>
+    </message>
+    <message>
+        <location line="+37"/>
+        <source>No se ha podido copiar la tabla %1: %2</source>
+        <translation>Could not copy table %1: %2</translation>
+    </message>
+    <message>
+        <location line="+83"/>
+        <location line="+100"/>
         <source>No se ha podido guardar la copia de seguridad del banco, así que no se ha importado nada:
 %1</source>
         <translation>The bank backup could not be saved, so nothing has been imported:
 %1</translation>
     </message>
     <message>
-        <location line="-61"/>
+        <location line="-59"/>
         <source>Tema %1, pregunta %2: %3</source>
         <translation>Topic %1, question %2: %3</translation>
     </message>
     <message>
-        <location line="+215"/>
+        <location line="+239"/>
         <source>pregunta distinta</source>
         <translation>question that differs</translation>
     </message>
@@ -647,6 +698,15 @@
     </message>
 </context>
 <context>
+    <name>Conexion</name>
+    <message>
+        <location filename="../src/servidor.cpp" line="+111"/>
+        <source>%1 en %2 (%3)</source>
+        <extracomment>Un banco de preguntas en un servidor: %1 es la base de datos, %2 el servidor y %3 el usuario con el que se conecta</extracomment>
+        <translation>%1 on %2 (%3)</translation>
+    </message>
+</context>
+<context>
     <name>DialogoAnteriores</name>
     <message>
         <location filename="../src/dialogoanteriores.cpp" line="+48"/>
@@ -1038,6 +1098,170 @@ Record them?</translation>
     </message>
 </context>
 <context>
+    <name>DialogoConexion</name>
+    <message>
+        <location filename="../src/dialogoconexion.cpp" line="+23"/>
+        <source>Conectarse a un banco en un servidor</source>
+        <translation>Connect to a bank on a server</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Un banco de preguntas en un servidor PostgreSQL, para trabajar en él varias personas a la vez. Los datos de la conexión los da quien administra el servidor.</source>
+        <translation>A question bank on a PostgreSQL server, so that several people can work on it at the same time. The connection details are provided by the server’s administrator.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>servidor.universidad.es</source>
+        <extracomment>Ejemplo del nombre de un servidor, en el campo vacío</extracomment>
+        <translation>server.university.edu</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Si el servidor lo admite</source>
+        <extracomment>Cifrado de la conexión con el servidor (sslmode=prefer)</extracomment>
+        <translation>If the server supports it</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Siempre</source>
+        <extracomment>Cifrado de la conexión con el servidor (sslmode=require)</extracomment>
+        <translation>Always</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Siempre, comprobando el certificado del servidor</source>
+        <extracomment>Cifrado de la conexión con el servidor (sslmode=verify-full)</extracomment>
+        <translation>Always, verifying the server’s certificate</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Nunca</source>
+        <extracomment>Cifrado de la conexión con el servidor (sslmode=disable)</extracomment>
+        <translation>Never</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>&amp;Servidor:</source>
+        <translation>&amp;Server:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>&amp;Puerto:</source>
+        <translation>&amp;Port:</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>&amp;Base de datos:</source>
+        <extracomment>La base de datos del servidor en la que está el banco de preguntas</extracomment>
+        <translation>&amp;Database:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>&amp;Usuario:</source>
+        <translation>&amp;User:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>C&amp;ontraseña:</source>
+        <translation>Pass&amp;word:</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>&amp;Cifrado:</source>
+        <translation>&amp;Encryption:</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>&amp;Recordar la contraseña en este ordenador</source>
+        <translation>&amp;Remember the password on this computer</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Se guarda en el fichero de contraseñas de PostgreSQL, que solo puede leer su usuario de este ordenador:
+%1</source>
+        <translation>It is saved in PostgreSQL’s password file, which only your user on this computer can read:
+%1</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>(la recordada en este ordenador)</source>
+        <translation>(the one remembered on this computer)</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Conectar</source>
+        <extracomment>Botón del diálogo de conexión con un servidor</extracomment>
+        <translation>Connect</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Cancelar</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Este programa no puede conectarse a servidores PostgreSQL: le falta su controlador (el complemento QPSQL de Qt y la biblioteca libpq). En Linux, instale el paquete del controlador de PostgreSQL de Qt 6 (en Debian y Ubuntu, libqt6sql6-psql).</source>
+        <translation>This program cannot connect to PostgreSQL servers: its driver is missing (Qt’s QPSQL plugin and the libpq library). On Linux, install the Qt 6 PostgreSQL driver package (on Debian and Ubuntu, libqt6sql6-psql).</translation>
+    </message>
+    <message>
+        <location line="+43"/>
+        <source>Faltan el servidor, la base de datos o el usuario.</source>
+        <translation>The server, the database or the user is missing.</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>No se ha podido guardar la contraseña en %1:
+%2</source>
+        <translation>Could not save the password in %1:
+%2</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Falta la contraseña.</source>
+        <translation>The password is missing.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>El usuario o la contraseña no son correctos.</source>
+        <translation>The user or the password is not correct.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>En el servidor no hay una base de datos o un usuario con ese nombre.</source>
+        <translation>There is no database or user with that name on the server.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No se encuentra el servidor: ¿está bien escrito su nombre?</source>
+        <translation>The server cannot be found: is its name spelled correctly?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>El servidor no acepta la conexión: ¿es el puerto correcto, y está PostgreSQL en marcha?</source>
+        <translation>The server does not accept the connection: is the port correct, and is PostgreSQL running?</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>El servidor no contesta. Si está fuera de la universidad, ¿está conectado a su red privada (VPN)?</source>
+        <translation>The server does not answer. If you are outside the university, are you connected to its private network (VPN)?</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>El servidor no admite conexiones de este ordenador o de este usuario (o sin cifrar): pida a quien lo administra que lo permita.</source>
+        <translation>The server does not accept connections from this computer or this user (or unencrypted ones): ask its administrator to allow them.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Ese usuario no tiene permiso para usar este banco: pida a quien administra el servidor que se lo dé.</source>
+        <translation>That user is not allowed to use this bank: ask the server’s administrator for permission.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Hay un problema con el cifrado de la conexión: pruebe con otra opción de «Cifrado» o pregunte a quien administra el servidor.</source>
+        <translation>There is a problem with the connection’s encryption: try another “Encryption” option or ask the server’s administrator.</translation>
+    </message>
+</context>
+<context>
     <name>DialogoEstilo</name>
     <message>
         <location filename="../src/dialogoestilo.cpp" line="+26"/>
@@ -1131,7 +1355,7 @@ Record them?</translation>
 </translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <source>No se pudo escribir %1</source>
         <translation>Could not write %1</translation>
     </message>
@@ -2162,14 +2386,24 @@ Do you want to save it anyway?</translation>
         <translation>Verified: %1 of %2</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+15"/>
         <source>No se pudo guardar la verificación:
 %1</source>
         <translation>The verification could not be saved:
 %1</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+8"/>
+        <source>Otra persona ha borrado la pregunta %1 mientras la tenía abierta: su verificación no se ha guardado.</source>
+        <translation>Someone else deleted question %1 while you had it open: your verification has not been saved.</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Otra persona ha cambiado esta pregunta mientras la tenía abierta, así que su verificación no se ha guardado. Ahora se ve como está en el banco: revísela de nuevo.</source>
+        <translation>Someone else changed this question while you had it open, so your verification has not been saved. It is now shown as it is in the bank: please review it again.</translation>
+    </message>
+    <message>
+        <location line="+34"/>
         <source>Apenas ha habido tiempo para leerla. Si ya la ha revisado, pulse otra vez.</source>
         <translation>There has hardly been time to read it. If you have already reviewed it, click again.</translation>
     </message>
@@ -2400,7 +2634,7 @@ Do you want to save it anyway?</translation>
     <message>
         <location filename="../src/latex.cpp" line="+283"/>
         <location filename="../src/docx.cpp" line="+761"/>
-        <location filename="../src/maquetador.cpp" line="+361"/>
+        <location filename="../src/maquetador.cpp" line="+367"/>
         <source>Explicación:</source>
         <translation>Explanation:</translation>
     </message>
@@ -2419,7 +2653,7 @@ Do you want to save it anyway?</translation>
         <translation>Answer key: %1</translation>
     </message>
     <message>
-        <location filename="../src/maquetador.cpp" line="-206"/>
+        <location filename="../src/maquetador.cpp" line="-212"/>
         <source>Respuesta correcta: +%1 puntos · incorrecta: −%2 puntos · en blanco: 0 puntos</source>
         <extracomment>Puntuación del examen, en una línea bajo las instrucciones. %1 son los puntos de un acierto (1,00) y %2 los que resta un fallo (0,30); el signo menos es «−» (U+2212)</extracomment>
         <translation>Correct answer: +%1 points · incorrect: −%2 points · blank: 0 points</translation>
@@ -2437,7 +2671,7 @@ Do you want to save it anyway?</translation>
         <translation> (with questions changed by hand)</translation>
     </message>
     <message>
-        <location line="+230"/>
+        <location line="+236"/>
         <source>Seleccione la respuesta correcta, exclusivamente, en la hoja de respuestas.
 No entregue el enunciado.</source>
         <translation>Mark the correct answer on the answer sheet only.
@@ -3455,7 +3689,68 @@ Replace it with this one?</translation>
 <context>
     <name>PestanaBanco</name>
     <message>
-        <location filename="../src/pestanabanco.cpp" line="+48"/>
+        <location filename="../src/pestanabanco.cpp" line="+43"/>
+        <source>el tema, el número o la variante</source>
+        <translation>the topic, the number or the variant</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>el enunciado</source>
+        <translation>the question text</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>las opciones</source>
+        <translation>the options</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>la respuesta correcta</source>
+        <translation>the correct answer</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>la imagen</source>
+        <translation>the image</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>la referencia</source>
+        <translation>the reference</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>la explicación</source>
+        <translation>the explanation</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>las notas</source>
+        <translation>the notes</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>el estado o las marcas</source>
+        <translation>the status or the marks</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>la verificación</source>
+        <translation>the verification</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>nada que se vea</source>
+        <translation>nothing visible</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 y %2</source>
+        <extracomment>Final de una lista de cosas cambiadas: «el enunciado, las opciones y la verificación»</extracomment>
+        <translation>%1 and %2</translation>
+    </message>
+    <message>
+        <location line="+14"/>
         <source>Todas</source>
         <extracomment>Filtro por estado de las preguntas (en femenino: «las preguntas»): todas</extracomment>
         <translation>All</translation>
@@ -3528,20 +3823,20 @@ Replace it with this one?</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+314"/>
+        <location line="+362"/>
         <source>Editar…</source>
         <extracomment>Botón: editar la pregunta seleccionada</extracomment>
         <translation>Edit…</translation>
     </message>
     <message>
-        <location line="-312"/>
-        <location line="+313"/>
+        <location line="-360"/>
+        <location line="+361"/>
         <source>Verificar…</source>
         <extracomment>Botón: recorre las preguntas de la lista, desde la seleccionada, para marcarlas como verificadas por personas</extracomment>
         <translation>Verify…</translation>
     </message>
     <message>
-        <location line="-312"/>
+        <location line="-360"/>
         <source>Duplicar como variante…</source>
         <translation>Duplicate as variant…</translation>
     </message>
@@ -3557,7 +3852,7 @@ Replace it with this one?</translation>
         <translation>All topics</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+43"/>
         <source>0 preguntas</source>
         <translation>0 questions</translation>
     </message>
@@ -3593,7 +3888,44 @@ Replace it with this one?</translation>
         <translation>First create a topic (Edit → Topics).</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+15"/>
+        <source>Mientras editaba la pregunta %1, otra persona ha cambiado %2.
+
+Si guarda la suya, esos cambios se perderán.</source>
+        <translation>While you were editing question %1, someone else changed %2.
+
+If you save yours, those changes will be lost.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Mientras editaba la pregunta %1, otra persona la ha borrado.</source>
+        <translation>While you were editing question %1, someone else deleted it.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Guardar la mía de todas formas</source>
+        <extracomment>Botón, cuando otra persona ha cambiado (o borrado) la pregunta que se estaba editando</extracomment>
+        <translation>Save mine anyway</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Guardarla de nuevo</source>
+        <translation>Save it again</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Seguir editando</source>
+        <extracomment>Botón, cuando otra persona ha cambiado la pregunta que se estaba editando: vuelve al editor</extracomment>
+        <translation>Continue editing</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Descartar la mía</source>
+        <extracomment>Botón, cuando otra persona ha cambiado la pregunta que se estaba editando: se queda con la de la otra</extracomment>
+        <translation>Discard mine</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>No se pudo guardar la pregunta:
 %1</source>
         <translation>Could not save the question:
@@ -3651,7 +3983,16 @@ Replace it with this one?</translation>
         <translation>Tick who has verified them.</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+19"/>
+        <source>No se ha marcado ninguna: %1
+
+La lista ya está al día con esos cambios: revise esas preguntas y vuelva a marcarlas.</source>
+        <translation>None has been marked: %1
+
+The list is now up to date with those changes: review those questions and mark them again.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>No se pudo guardar la verificación:
 %1</source>
         <translation>The verification could not be saved:
@@ -3703,7 +4044,7 @@ Replace it with this one?</translation>
 <context>
     <name>Utilidades</name>
     <message>
-        <location filename="../src/utilidades.h" line="+91"/>
+        <location filename="../src/utilidades.h" line="+93"/>
         <source>Sí</source>
         <extracomment>Botón para responder que sí a una pregunta.</extracomment>
         <translation>Yes</translation>
@@ -3736,7 +4077,7 @@ Replace it with this one?</translation>
         <translation>%1 (%2 questions)</translation>
     </message>
     <message>
-        <location filename="../src/ventanaprincipal.cpp" line="+155"/>
+        <location filename="../src/ventanaprincipal.cpp" line="+159"/>
         <source>Generar examen</source>
         <translation>Generate exam</translation>
     </message>
@@ -3751,7 +4092,7 @@ Replace it with this one?</translation>
         <translation>Open the folder</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+43"/>
         <source>Generar exámenes</source>
         <translation>Generate exams</translation>
     </message>
@@ -3885,7 +4226,7 @@ You can also right-click the question.</translation>
         <translation>&amp;New question bank…</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+10"/>
         <source>&amp;Importar preguntas (JSON)…</source>
         <translation>&amp;Import questions (JSON)…</translation>
     </message>
@@ -3977,13 +4318,13 @@ You can also right-click the question.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+1319"/>
+        <location line="+1513"/>
         <source>&amp;Deshacer el cambio de pregunta</source>
         <extracomment>Menú Editar: deshace el último cambio de una pregunta de los exámenes (o las versiones añadidas)</extracomment>
         <translation>&amp;Undo the question change</translation>
     </message>
     <message>
-        <location line="-1316"/>
+        <location line="-1510"/>
         <source>&amp;Temas…</source>
         <translation>&amp;Topics…</translation>
     </message>
@@ -4064,7 +4405,7 @@ You can also right-click the question.</translation>
         <translation>&amp;About…</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+27"/>
         <source>No se pudo abrir la base de datos
 %1
 
@@ -4075,7 +4416,7 @@ You can also right-click the question.</translation>
 %2</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="+49"/>
         <source>Elija el banco de preguntas (fichero .db) con el que quiere trabajar.</source>
         <translation>Choose the question bank (.db file) you want to work with.</translation>
     </message>
@@ -4091,7 +4432,7 @@ Elija dónde está o cree uno nuevo.</source>
 Choose where it is or create a new one.</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>Abrir banco…</source>
         <translation>Open bank…</translation>
     </message>
@@ -4101,12 +4442,12 @@ Choose where it is or create a new one.</translation>
         <translation>New bank…</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>Salir</source>
         <translation>Quit</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
         <source>Abrir banco de preguntas</source>
         <translation>Open question bank</translation>
     </message>
@@ -4118,36 +4459,40 @@ Choose where it is or create a new one.</translation>
     <message>
         <location line="+9"/>
         <location line="+16"/>
+        <location line="+69"/>
         <source>Nuevo banco de preguntas</source>
         <translation>New question bank</translation>
     </message>
     <message>
-        <location line="-13"/>
+        <location line="-82"/>
+        <location line="+100"/>
         <source>Bases de datos SQLite (*.db)</source>
         <translation>SQLite databases (*.db)</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="-95"/>
+        <location line="+99"/>
         <source>Esa base de datos está abierta; elija otro nombre.</source>
         <translation>That database is already open; choose another name.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-90"/>
+        <location line="+69"/>
         <source>Nombre de la asignatura del banco (va en la cabecera de los exámenes):</source>
         <translation>Name of the bank’s subject (printed in the exam header):</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-63"/>
         <source>El banco nuevo está vacío. ¿Quiere importar ahora preguntas de un JSON?</source>
         <translation>The new bank is empty. Do you want to import questions from a JSON file now?</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+129"/>
         <source>Importar preguntas</source>
         <translation>Import questions</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+24"/>
         <source>Añadir/actualizar</source>
         <translation>Add/update</translation>
     </message>
@@ -4158,12 +4503,12 @@ Choose where it is or create a new one.</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+768"/>
+        <location line="+806"/>
         <source>Cancelar</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="-754"/>
+        <location line="-792"/>
         <source>Error al importar:
 %1</source>
         <translation>Import error:
@@ -4175,7 +4520,7 @@ Choose where it is or create a new one.</translation>
         <translation>%1 questions have been imported.</translation>
     </message>
     <message>
-        <location line="+246"/>
+        <location line="+249"/>
         <source>&lt;h3&gt;Generador de exámenes&lt;/h3&gt;&lt;p&gt;Versión %1&lt;/p&gt;&lt;p&gt;Desarrollado por Manuel Arias Calleja&lt;/p&gt;&lt;p&gt;Genera exámenes tipo test eligiendo al azar preguntas de la base de datos, con el número de preguntas que se indique de cada tema.&lt;/p&gt;&lt;p&gt;Nunca pone en un mismo examen dos variantes de una pregunta (3a/3b) ni pseudorrepetidas, y puede evitar que se repitan preguntas entre exámenes.&lt;/p&gt;&lt;p&gt;Base de datos: &lt;tt&gt;%2&lt;/tt&gt;&lt;/p&gt;&lt;p&gt;Configuración: &lt;tt&gt;%3&lt;/tt&gt;&lt;/p&gt;&lt;p&gt;Hecho con Qt %4, que se distribuye con la licencia LGPL v3: sus avisos y su texto van en la carpeta «licencias» del programa.&lt;/p&gt;</source>
         <translation>&lt;h3&gt;Exam Generator&lt;/h3&gt;&lt;p&gt;Version %1&lt;/p&gt;&lt;p&gt;Developed by Manuel Arias Calleja&lt;/p&gt;&lt;p&gt;Generates multiple-choice exams by picking questions from the database at random, with the number of questions specified for each topic.&lt;/p&gt;&lt;p&gt;It never puts two variants of a question (3a/3b) or pseudo-duplicates in the same exam, and it can avoid repeating questions between exams.&lt;/p&gt;&lt;p&gt;Database: &lt;tt&gt;%2&lt;/tt&gt;&lt;/p&gt;&lt;p&gt;Settings: &lt;tt&gt;%3&lt;/tt&gt;&lt;/p&gt;&lt;p&gt;Built with Qt %4, which is distributed under the LGPL v3: its notices and text are in the program’s “licencias” folder.&lt;/p&gt;</translation>
     </message>
@@ -4186,28 +4531,13 @@ Choose where it is or create a new one.</translation>
         <translation>About Qt…</translation>
     </message>
     <message>
-        <location line="+156"/>
+        <location line="+191"/>
         <source>Hay dos exámenes marcados con el mismo nombre: «%1».</source>
         <extracomment>%1 es el nombre de un examen, con su versión si tiene («Nacional Original B»)</extracomment>
         <translation>Two ticked exams have the same name: “%1”.</translation>
     </message>
     <message>
-        <location line="-460"/>
-        <source>¿Cómo quiere importar las preguntas?
-
-Añadir/actualizar: las preguntas con el mismo tema, número y variante se sobrescriben; el resto se conservan.
-Reemplazar todo: se borran antes todos los temas y preguntas.
-
-La verificación de las preguntas que no cambian se conserva, aunque el JSON no la tenga. Antes de importar se guarda una copia de seguridad de la base de datos en la carpeta «copias», junto a ella.</source>
-        <translation>How do you want to import the questions?
-
-Add/update: questions with the same topic, number and variant are overwritten; the rest are kept.
-Replace all: all topics and questions are deleted first.
-
-The verification of the questions that do not change is kept, even if the JSON does not have it. Before importing, a backup of the database is saved in the “copias” folder next to it.</translation>
-    </message>
-    <message>
-        <location line="+46"/>
+        <location line="-452"/>
         <source>
 
 Verificaciones conservadas (el JSON las da por no verificadas, pero no han cambiado): %1.</source>
@@ -4343,7 +4673,7 @@ Open it with a text editor; in one that understands JSON schemas, such as VS Cod
         <translation>Question bank JSON</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+12"/>
         <source>El JSON del banco ya coincide con la base de datos:
 %1</source>
         <translation>The bank’s JSON already matches the database:
@@ -4370,15 +4700,15 @@ Open it with a text editor; in one that understands JSON schemas, such as VS Cod
 Overwrite it with the contents of the database?</translation>
     </message>
     <message>
-        <location line="-155"/>
-        <location line="+163"/>
+        <location line="-156"/>
+        <location line="+164"/>
         <source>No se pudo escribir el JSON:
 %1</source>
         <translation>Could not write the JSON:
 %1</translation>
     </message>
     <message>
-        <location line="-488"/>
+        <location line="-653"/>
         <source>Exportar…</source>
         <extracomment>Botón: abre el diálogo para guardar los exámenes en ficheros (PDF, Word, HTML o LaTeX), con o sin soluciones</extracomment>
         <translation>Export…</translation>
@@ -4389,12 +4719,174 @@ Overwrite it with the contents of the database?</translation>
         <translation>Saves the exams as PDF, Word, HTML or LaTeX (one or several at once): the exams, their solutions or both, each in its own folder.</translation>
     </message>
     <message>
-        <location line="+338"/>
+        <location line="+82"/>
+        <source>Conectarse a un banco en un se&amp;rvidor…</source>
+        <extracomment>Menú Archivo. El &amp; marca la letra del atajo: no puede ser la de otra orden del menú.</extracomment>
+        <translation>Connect to a bank on a se&amp;rver…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Abre un banco de preguntas de un servidor PostgreSQL, en el que pueden trabajar varias personas a la vez</source>
+        <translation>Opens a question bank on a PostgreSQL server, which several people can work on at the same time</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Guardar una c&amp;opia del banco en un fichero…</source>
+        <extracomment>Menú Archivo. El &amp; marca la letra del atajo: no puede ser la de otra orden del menú.</extracomment>
+        <translation>Save a cop&amp;y of the bank to a file…</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Copia todo el banco (preguntas, verificación, historial y opciones) en un fichero de este ordenador, para trabajar sin conexión o tener una copia</source>
+        <translation>Copies the whole bank (questions, verification, history and options) to a file on this computer, to work offline or to keep a copy</translation>
+    </message>
+    <message>
+        <location line="+107"/>
+        <source>No se pudo abrir el banco del servidor
+%1
+
+%2</source>
+        <translation>Could not open the bank on the server
+%1
+
+%2</translation>
+    </message>
+    <message>
+        <location line="+45"/>
+        <source>No se ha abierto el banco del servidor
+%1
+
+Elija otro, cree uno nuevo o vuelva a conectarse.</source>
+        <translation>The bank on the server has not been opened
+%1
+
+Choose another one, create a new one or connect again.</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Conectarse a un servidor…</source>
+        <extracomment>Botón al arrancar, si no se encuentra el banco: abre uno de un servidor PostgreSQL</extracomment>
+        <translation>Connect to a server…</translation>
+    </message>
+    <message>
+        <location line="+85"/>
+        <source>El banco del servidor está vacío. ¿Quiere copiar en él el banco que tiene abierto?
+
+%1
+
+Se copian sus temas, sus preguntas con su verificación, los verificadores, el historial de convocatorias y sus opciones. El banco que tiene abierto no cambia.</source>
+        <translation>The bank on the server is empty. Do you want to copy the bank you have open into it?
+
+%1
+
+Its topics, its questions with their verification, the verifiers, the exam session history and its options are copied. The bank you have open does not change.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Copiar el banco</source>
+        <extracomment>Botón: copia en el banco vacío del servidor el banco que estaba abierto</extracomment>
+        <translation>Copy the bank</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Dejarlo vacío</source>
+        <extracomment>Botón: deja vacío el banco del servidor (no copia en él el que estaba abierto)</extracomment>
+        <translation>Leave it empty</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>No se ha podido copiar el banco:
+%1</source>
+        <translation>Could not copy the bank:
+%1</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Se ha copiado el banco en el servidor:
+%1
+
+Desde ahora se trabaja con el del servidor.</source>
+        <translation>The bank has been copied to the server:
+%1
+
+From now on you work with the one on the server.</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>%1_copia.db</source>
+        <extracomment>Nombre que se propone para la copia de un banco en un fichero: %1 es el del banco</extracomment>
+        <translation>%1_copy.db</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Guardar una copia del banco</source>
+        <translation>Save a copy of the bank</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>No se puede sustituir %1</source>
+        <translation>Cannot replace %1</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>No se ha podido guardar la copia del banco:
+%1</source>
+        <translation>Could not save the copy of the bank:
+%1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Se ha guardado una copia del banco en:
+%1</source>
+        <translation>A copy of the bank has been saved in:
+%1</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>
+
+Para trabajar con ella sin conexión, ábrala con Archivo → Abrir banco de preguntas. Lo que cambie en ella no pasa solo al banco del servidor: para llevarlo, exporte sus preguntas a un JSON e impórtelo en el del servidor, o importe solo sus verificaciones.</source>
+        <translation>
+
+To work with it offline, open it with File → Open question bank. Changes made in it do not reach the bank on the server by themselves: to take them there, export its questions to a JSON file and import it into the one on the server, or import just its verifications.</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Puesto al día con los cambios de otras personas en el banco.</source>
+        <translation>Updated with other people’s changes to the bank.</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Antes de importar se guarda una copia de seguridad del banco del servidor en un fichero de este ordenador, en la carpeta %1.</source>
+        <translation>Before importing, a backup of the bank on the server is saved in a file on this computer, in the folder %1.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Antes de importar se guarda una copia de seguridad de la base de datos en la carpeta «copias», junto a ella.</source>
+        <translation>Before importing, a backup of the database is saved in the “copias” folder next to it.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>¿Cómo quiere importar las preguntas?
+
+Añadir/actualizar: las preguntas con el mismo tema, número y variante se sobrescriben; el resto se conservan.
+Reemplazar todo: se borran antes todos los temas y preguntas.
+
+La verificación de las preguntas que no cambian se conserva, aunque el JSON no la tenga. %1</source>
+        <translation>How do you want to import the questions?
+
+Add/update: questions with the same topic, number and variant are overwritten; the rest are kept.
+Replace all: all topics and questions are deleted first.
+
+The verification of the questions that do not change is kept, even if the JSON does not have it. %1</translation>
+    </message>
+    <message>
+        <location line="+48"/>
         <source> El JSON, que ahora es el del banco, se ha puesto al día con ellas.</source>
         <translation> The JSON, which is now the bank’s, has been brought up to date with them.</translation>
     </message>
     <message>
-        <location line="+151"/>
+        <location line="+152"/>
         <source>JSON del banco actualizado: %1</source>
         <translation>Bank’s JSON updated: %1</translation>
     </message>
@@ -4429,7 +4921,7 @@ Click to overwrite the JSON with the contents of the database.</translation>
         <translation>Save and next with warnings</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+27"/>
         <source>%1 (compilado el %2)</source>
         <extracomment>En «Acerca de», tras «Versión»: %1 es la versión (1.1) y %2, la fecha y la hora</extracomment>
         <translation>%1 (built on %2)</translation>
@@ -4446,12 +4938,17 @@ Click to overwrite the JSON with the contents of the database.</translation>
         <translation>About</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+42"/>
+        <source>No se ha podido leer el banco: %1</source>
+        <translation>Could not read the bank: %1</translation>
+    </message>
+    <message>
+        <location line="+16"/>
         <source>Base de datos: %1  ·  %2 temas, %3 preguntas (%4 activas, %5 verificadas)</source>
         <translation>Database: %1  ·  %2 topics, %3 questions (%4 active, %5 verified)</translation>
     </message>
     <message>
-        <location line="+73"/>
+        <location line="+99"/>
         <source>Generador de exámenes</source>
         <translation>Exam Generator</translation>
     </message>
@@ -4834,29 +5331,55 @@ Their questions will be avoided when generating, and they can be loaded again ex
 <context>
     <name>main</name>
     <message>
-        <location filename="../src/main.cpp" line="+36"/>
+        <location filename="../src/main.cpp" line="+43"/>
         <source>Indique el JSON que quiere comprobar: GeneradorExamenes --comprobar preguntas.json
 </source>
         <translation>Give the JSON file to check: GeneradorExamenes --comprobar questions.json
 </translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+22"/>
+        <source>Se puede conectar a bancos en servidores PostgreSQL: está su controlador.
+</source>
+        <translation>It can connect to banks on PostgreSQL servers: its driver is present.
+</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No se puede conectar a bancos en servidores PostgreSQL: falta su controlador (el complemento QPSQL de Qt y la biblioteca libpq).
+</source>
+        <translation>It cannot connect to banks on PostgreSQL servers: its driver is missing (Qt’s QPSQL plugin and the libpq library).
+</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Controladores de bases de datos: %1
+</source>
+        <translation>Database drivers: %1
+</translation>
+    </message>
+    <message>
+        <location line="+42"/>
         <source>Comprueba los JSON de preguntas indicados, sin abrir el programa: escribe sus errores y avisos, con su línea, y sale con 1 si hay errores.</source>
         <translation>Checks the given JSON files of questions without opening the program: prints their errors and warnings, with their line, and exits with 1 if there are errors.</translation>
     </message>
     <message>
         <location line="+3"/>
-        <source>Fichero SQLite de preguntas (se crea si no existe); con --comprobar, los JSON que se comprueban</source>
-        <translation>SQLite question file (created if it does not exist); with --comprobar, the JSON files to check</translation>
+        <source>Dice si el programa puede conectarse a bancos en servidores PostgreSQL (si encuentra su controlador) y sale: con 0 si puede, y con 1 si no.</source>
+        <translation>Says whether the program can connect to banks on PostgreSQL servers (whether it finds their driver) and exits: with 0 if it can, and with 1 if not.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+4"/>
+        <source>Fichero SQLite de preguntas (se crea si no existe) o dirección de un banco en un servidor PostgreSQL (postgresql://usuario@servidor:puerto/base); con --comprobar, los JSON que se comprueban</source>
+        <translation>SQLite question file (created if it does not exist) or address of a bank on a PostgreSQL server (postgresql://user@server:port/database); with --comprobar, the JSON files to check</translation>
+    </message>
+    <message>
+        <location line="+10"/>
         <source>Generador de exámenes</source>
         <translation>Exam Generator</translation>
     </message>
     <message>
-        <location line="-12"/>
+        <location line="-20"/>
         <source>Generador de exámenes tipo test</source>
         <translation>Multiple-choice exam generator</translation>
     </message>

@@ -5,6 +5,7 @@
 #include "dialogoanteriores.h"
 #include "dialogoayuda.h"
 #include "dialogocomprobacion.h"
+#include "dialogoconexion.h"
 #include "dialogohistorial.h"
 #include "dialogoestilo.h"
 #include "dialogoexportar.h"
@@ -99,6 +100,27 @@ void responder(const QString &boton, QString *texto = nullptr, const QString &de
             }
         if (!despues.isEmpty())
             responder(despues, texto);
+    });
+}
+
+// Como responder(), con varios cuadros seguidos: en cada uno que se abra, pulsa el siguiente botón de 'botones' (con ese
+// texto exacto) y apunta en 'textos' el texto del cuadro (su título, si no es un QMessageBox).
+void responderEnOrden(const QStringList &botones, QStringList *textos)
+{
+    if (botones.isEmpty())
+        return;
+    QTimer::singleShot(100, [=] {
+        QWidget *w = QApplication::activeModalWidget();
+        if (!w)
+            return;
+        auto *mb = qobject_cast<QMessageBox *>(w);
+        *textos << (mb ? mb->text() : w->windowTitle());
+        responderEnOrden(botones.mid(1), textos);
+        for (QAbstractButton *b : w->findChildren<QAbstractButton *>())
+            if (b->text() == botones.first() && b->isEnabled()) {
+                b->click();
+                break;
+            }
     });
 }
 
@@ -1796,7 +1818,7 @@ private slots:
             datos.convocatoria = QStringLiteral("Junio");
             datos.anio = 2026;
             QVERIFY(bd.registrarExamenes({modelo}, datos, 1));
-            QVERIFY(bd.guardarVerificacion(banco.at(0).id, true, {QStringLiteral("Persona Uno")}));
+            QVERIFY(verificar(bd, banco.at(0).id, true, {QStringLiteral("Persona Uno")}));
             Pregunta corregida = banco.at(1);
             corregida.enunciado += anadido;
             corregida.verificada = true;
@@ -2107,7 +2129,7 @@ private slots:
             QVERIFY(bd.abrir(ruta));
             QVERIFY(bd.exportarJson(json));
             QVERIFY(bd.anadirVerificador(QStringLiteral("Persona Uno")));
-            QVERIFY(bd.guardarVerificacion(bd.preguntas().first().id, true, {QStringLiteral("Persona Uno")}));
+            QVERIFY(verificar(bd, bd.preguntas().first().id, true, {QStringLiteral("Persona Uno")}));
         }
         VentanaPrincipal v;
         v.show();
@@ -3878,6 +3900,193 @@ private slots:
         QCOMPARE(carpetaBancos(QString(), raiz + QStringLiteral("/borrada/dentro/banco.db")), raiz);
         QCOMPARE(carpetaBancos(QString(), QString()),
                  QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+        // Un banco de un servidor no está en ninguna carpeta: la del último fichero o, si no, la de los documentos.
+        const QString servidor = QStringLiteral("postgresql://alguien@servidor.ejemplo.es:5432/banco?sslmode=prefer");
+        QCOMPARE(carpetaBancos(servidor, ultimo), raiz + QStringLiteral("/ultimo"));
+        QCOMPARE(carpetaBancos(servidor, servidor), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+    }
+
+    // Con varias personas en el mismo banco: si otra cambia (o borra) la pregunta mientras se edita, al guardarla se dice
+    // qué ha cambiado y se elige entre guardar la propia encima, seguir editando o quedarse con la de la otra persona.
+    void editarUnaPreguntaQueOtraPersonaCambia()
+    {
+        QSettings().clear();
+        QTemporaryDir dir;
+        const QString ruta = dir.filePath(QStringLiteral("banco.db"));
+        {
+            BaseDatos bd;
+            QVERIFY(bd.abrir(ruta));
+            QVERIFY(llenarBaseDatos(bd, 2, bancoInventado(2, 5)));
+        }
+        VentanaPrincipal v;
+        v.show();
+        QVERIFY(v.abrirBancoInicial(ruta));
+        auto *pestana = v.findChild<PestanaBanco *>();
+        auto *tabla = v.findChild<QTableView *>();
+        tabla->setCurrentIndex(tabla->model()->index(0, 0));
+        const int id = pestana->idSeleccionado();
+        QVERIFY(id > 0);
+        BaseDatos otra;   // la otra persona, con su conexión
+        QVERIFY(otra.abrir(ruta));
+        Pregunta original;
+        QVERIFY(otra.pregunta(id, &original));
+        // La otra persona cambia el enunciado; la ventana sigue con la pregunta como la leyó.
+        const auto cambiar = [&](const QString &enunciado) {
+            Pregunta p;
+            return otra.pregunta(id, &p) && (p.enunciado = enunciado, otra.guardarPregunta(p));
+        };
+        const auto enunciadoEnElBanco = [&] {
+            Pregunta p;
+            return otra.pregunta(id, &p) ? p.enunciado : QString();
+        };
+        const QString suyo = QStringLiteral("Enunciado inventado que cambia la otra persona:");
+        QVERIFY(cambiar(suyo));
+        QStringList textos;
+        responderEnOrden({QStringLiteral("Guardar"), QStringLiteral("Descartar la mía")}, &textos);
+        QVERIFY(QMetaObject::invokeMethod(pestana, "editarPregunta"));
+        QCOMPARE(textos.size(), 2);
+        QVERIFY2(textos.at(1).contains(QStringLiteral("otra persona ha cambiado el enunciado.")), qPrintable(textos.at(1)));
+        QCOMPARE(enunciadoEnElBanco(), suyo);   // y la ventana, ya con la suya
+        // Otro cambio: tras «Seguir editando» se vuelve al editor, y al guardar de nuevo se avisa otra vez; ahora se guarda
+        // la propia encima.
+        QVERIFY(cambiar(QStringLiteral("Otro enunciado inventado de la otra persona:")));
+        textos.clear();
+        responderEnOrden({QStringLiteral("Guardar"), QStringLiteral("Seguir editando"), QStringLiteral("Guardar"),
+                          QStringLiteral("Guardar la mía de todas formas")},
+                         &textos);
+        QVERIFY(QMetaObject::invokeMethod(pestana, "editarPregunta"));
+        QCOMPARE(textos.size(), 4);
+        QVERIFY(textos.at(0).startsWith(QStringLiteral("Editar pregunta")));
+        QVERIFY(textos.at(2).startsWith(QStringLiteral("Editar pregunta")));
+        QVERIFY(textos.at(3).contains(QStringLiteral("otra persona ha cambiado el enunciado.")));
+        QCOMPARE(enunciadoEnElBanco(), suyo);   // el de la ventana, que era el que había tras descartar la propia
+        // La otra persona la borra: guardándola de nuevo, vuelve como pregunta nueva, con otro id.
+        tabla->setCurrentIndex(tabla->model()->index(0, 0));
+        QCOMPARE(pestana->idSeleccionado(), id);
+        QVERIFY(otra.borrarPregunta(id));
+        const int cuantas = otra.preguntas().size();
+        textos.clear();
+        responderEnOrden({QStringLiteral("Guardar"), QStringLiteral("Guardarla de nuevo")}, &textos);
+        QVERIFY(QMetaObject::invokeMethod(pestana, "editarPregunta"));
+        QCOMPARE(textos.size(), 2);
+        QVERIFY(textos.at(1).contains(QStringLiteral("otra persona la ha borrado")));
+        const QVector<Pregunta> despues = otra.preguntas();
+        QCOMPARE(despues.size(), cuantas + 1);
+        const auto vuelta = std::find_if(despues.cbegin(), despues.cend(),
+                                         [&](const Pregunta &p) { return p.codigoCompleto() == original.codigoCompleto(); });
+        QVERIFY(vuelta != despues.cend());
+        QVERIFY(vuelta->id != id);
+        QCOMPARE(vuelta->enunciado, suyo);
+        QCOMPARE(pestana->idSeleccionado(), vuelta->id);
+        v.close();
+        QSettings().clear();
+    }
+
+    // Al guardar las opciones del banco solo se escriben las que han cambiado en la ventana: las que otra persona haya
+    // cambiado mientras tanto en el mismo banco se quedan.
+    void opcionesDeOtraPersonaNoSePisan()
+    {
+        QSettings().clear();
+        QTemporaryDir dir;
+        const QString ruta = dir.filePath(QStringLiteral("banco.db"));
+        QVERIFY(crearBancoInventado(ruta));
+        VentanaPrincipal v;
+        v.show();
+        QVERIFY(v.abrirBancoInicial(ruta));
+        const QString instrucciones = QStringLiteral("Instrucciones inventadas por otra persona.");
+        {
+            BaseDatos otra;
+            QVERIFY(otra.abrir(ruta));
+            QVariantMap opciones = otra.opciones();
+            QVERIFY(opciones.value(QStringLiteral("examen/instrucciones")).toString() != instrucciones);
+            opciones.insert(QStringLiteral("examen/instrucciones"), instrucciones);
+            QVERIFY(otra.guardarOpciones(opciones));
+        }
+        QSpinBox *versiones = nullptr;
+        for (QLabel *l : v.findChildren<QLabel *>())
+            if (l->text() == QStringLiteral("Versiones:"))
+                versiones = qobject_cast<QSpinBox *>(l->buddy());
+        QVERIFY(versiones);
+        const int numVersiones = versiones->value() + 2;
+        versiones->setValue(numVersiones);
+        v.close();
+        BaseDatos bd;
+        QVERIFY(bd.abrir(ruta));
+        QCOMPARE(bd.opciones().value(QStringLiteral("examen/instrucciones")).toString(), instrucciones);
+        QCOMPARE(bd.opciones().value(QStringLiteral("examenes/numVersiones")).toInt(), numVersiones);
+        QSettings().clear();
+    }
+
+    // El diálogo para conectarse a un servidor: si no puede, lo dice y sigue abierto; si puede, recuerda (u olvida) la
+    // contraseña, como se pida, en el fichero de contraseñas de PostgreSQL.
+    void dialogoDeConexion()
+    {
+        QTemporaryDir dir;
+        const QByteArray ficheroAntes = qgetenv("PGPASSFILE");
+        qputenv("PGPASSFILE", dir.filePath(QStringLiteral("pgpass")).toLocal8Bit());
+        Conexion inicial;
+        inicial.servidor = QStringLiteral("servidor.ejemplo.es");
+        inicial.baseDatos = QStringLiteral("banco_inventado");
+        inicial.usuario = QStringLiteral("persona.uno");
+        int intentos = 0;
+        const auto probar = [&intentos](const Conexion &, const QString &contrasena, QString *error) {
+            ++intentos;
+            if (contrasena == QLatin1String("buena"))
+                return true;
+            *error = QStringLiteral("FATAL:  password authentication failed for user \"persona.uno\"");
+            return false;
+        };
+        {
+            DialogoConexion d(inicial, probar);
+            d.show();
+            auto *error = d.findChild<QLabel *>(QStringLiteral("error"));
+            auto *conectar = conTexto<QPushButton>(&d, QStringLiteral("Conectar"));
+            QVERIFY(error && conectar);
+            if (!Servidor::disponible()) {
+                // Sin el controlador de PostgreSQL no se puede conectar, y se dice cómo instalarlo.
+                QVERIFY(!conectar->isEnabled());
+                QVERIFY(error->text().contains(QStringLiteral("libqt6sql6-psql")));
+                qputenv("PGPASSFILE", ficheroAntes);
+                return;
+            }
+            QVERIFY(error->isHidden());
+            // Sin usuario, ni se intenta.
+            d.findChild<QLineEdit *>(QStringLiteral("usuario"))->clear();
+            conectar->click();
+            QCOMPARE(intentos, 0);
+            QCOMPARE(error->text(), QStringLiteral("Faltan el servidor, la base de datos o el usuario."));
+            d.findChild<QLineEdit *>(QStringLiteral("usuario"))->setText(inicial.usuario);
+            d.findChild<QLineEdit *>(QStringLiteral("contrasena"))->setText(QStringLiteral("mala"));
+            QVERIFY(marcar(&d, QStringLiteral("&Recordar la contraseña en este ordenador")));
+            conectar->click();
+            QCOMPARE(intentos, 1);
+            QVERIFY(d.isVisible());
+            QVERIFY(error->text().startsWith(QStringLiteral("El usuario o la contraseña no son correctos.")));
+            QVERIFY(error->text().contains(QStringLiteral("password authentication failed")));
+            QVERIFY(!Servidor::hayContrasenaRecordada(inicial));
+            d.findChild<QLineEdit *>(QStringLiteral("contrasena"))->setText(QStringLiteral("buena"));
+            conectar->click();
+            QCOMPARE(d.result(), int(QDialog::Accepted));
+            QVERIFY(d.conexion() == inicial);
+            QCOMPARE(d.contrasena(), QStringLiteral("buena"));
+            QVERIFY(Servidor::hayContrasenaRecordada(inicial));
+        }
+        {
+            // La siguiente vez, la contraseña recordada (sin escribirla); quitando la casilla, se olvida.
+            DialogoConexion d(inicial, [](const Conexion &, const QString &, QString *) { return true; });
+            d.show();
+            auto *recordar = conTexto<QCheckBox>(&d, QStringLiteral("&Recordar la contraseña en este ordenador"));
+            QVERIFY(recordar && recordar->isChecked());
+            QVERIFY(!d.findChild<QLineEdit *>(QStringLiteral("contrasena"))->placeholderText().isEmpty());
+            recordar->setChecked(false);
+            QVERIFY(pulsar(&d, QStringLiteral("Conectar")));
+            QCOMPARE(d.result(), int(QDialog::Accepted));
+            QVERIFY(!Servidor::hayContrasenaRecordada(inicial));
+        }
+        if (ficheroAntes.isEmpty())
+            qunsetenv("PGPASSFILE");
+        else
+            qputenv("PGPASSFILE", ficheroAntes);
     }
 
     // La configuración de cuando el programa se llamaba GeneradorExamenesFI pasa a la nueva si esta está vacía, con

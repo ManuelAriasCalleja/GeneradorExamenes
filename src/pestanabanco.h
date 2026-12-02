@@ -35,6 +35,8 @@ public:
     void ponerDatos(const QVector<Tema> &temas, const QVector<Pregunta> &preguntas);
     // Selecciona en la lista la pregunta 'id' (si los filtros la dejan ver).
     void seleccionar(int id);
+    // La pregunta seleccionada en la lista; 0 si no hay ninguna.
+    int idSeleccionado();
     // La zona con la que se amplían juntas la lista y la ficha (la crea la ventana, que es quien reparte Ctrl++…).
     void ponerZona(ZonaAmpliable *zona);
     // Pone en la ficha la pregunta seleccionada, tal como está ahora (con los exámenes en que ha salido).

@@ -34,6 +34,41 @@ namespace {
 const QString kClaveFiltroTema = QStringLiteral("banco/filtroTema");
 const QString kClaveFiltroEstado = QStringLiteral("banco/filtroEstado");
 
+// Lo que ha cambiado de una pregunta entre 'antes' y 'despues', para decirlo: «el enunciado, las opciones y la
+// verificación».
+QString cambiosEntre(const Pregunta &antes, const Pregunta &despues)
+{
+    QStringList partes;
+    if (antes.temaId != despues.temaId || antes.numero != despues.numero || antes.variante != despues.variante)
+        partes << PestanaBanco::tr("el tema, el número o la variante");
+    if (antes.enunciado != despues.enunciado)
+        partes << PestanaBanco::tr("el enunciado");
+    if (antes.opciones != despues.opciones)
+        partes << PestanaBanco::tr("las opciones");
+    if (antes.correcta != despues.correcta)
+        partes << PestanaBanco::tr("la respuesta correcta");
+    if (antes.imagen != despues.imagen)
+        partes << PestanaBanco::tr("la imagen");
+    if (antes.referencia != despues.referencia)
+        partes << PestanaBanco::tr("la referencia");
+    if (antes.explicacion != despues.explicacion)
+        partes << PestanaBanco::tr("la explicación");
+    if (antes.notas != despues.notas)
+        partes << PestanaBanco::tr("las notas");
+    if (antes.estado != despues.estado || antes.old != despues.old || antes.revisar != despues.revisar
+        || antes.pseudoCon != despues.pseudoCon)
+        partes << PestanaBanco::tr("el estado o las marcas");
+    if (antes.verificada != despues.verificada || antes.verificadores != despues.verificadores)
+        partes << PestanaBanco::tr("la verificación");
+    if (partes.isEmpty())
+        return PestanaBanco::tr("nada que se vea");
+    if (partes.size() == 1)
+        return partes.first();
+    const QString ultima = partes.takeLast();
+    //: Final de una lista de cosas cambiadas: «el enunciado, las opciones y la verificación»
+    return PestanaBanco::tr("%1 y %2").arg(partes.join(QStringLiteral(", ")), ultima);
+}
+
 } // namespace
 
 PestanaBanco::PestanaBanco(BaseDatos *bd, QWidget *parent)
@@ -183,6 +218,13 @@ void PestanaBanco::ponerDatos(const QVector<Tema> &temas, const QVector<Pregunta
     filtrar();
 }
 
+int PestanaBanco::idSeleccionado()
+{
+    bool ok;
+    const Pregunta p = preguntaSeleccionada(&ok);
+    return ok ? p.id : 0;
+}
+
 void PestanaBanco::seleccionar(int id)
 {
     const int fila = m_modelo->filaDeId(id);
@@ -269,7 +311,39 @@ DialogoPregunta::Despues PestanaBanco::editar(Pregunta p, DialogoPregunta::Despu
         d.anadirBoton(boton, texto);
     while (d.exec() == QDialog::Accepted) {
         Pregunta nueva = d.pregunta();
-        if (m_bd->guardarPregunta(nueva)) {
+        bool guardadaYa = m_bd->guardarPregunta(nueva);
+        if (!guardadaYa && m_bd->conflicto()) {
+            // Con varias personas a la vez (un banco en un servidor): otra la ha cambiado o borrado mientras se editaba.
+            Pregunta ahora;
+            const bool sigue = m_bd->pregunta(nueva.id, &ahora);
+            QMessageBox caja(QMessageBox::Warning, window()->windowTitle(),
+                             sigue ? tr("Mientras editaba la pregunta %1, otra persona ha cambiado %2.\n\nSi guarda la "
+                                        "suya, esos cambios se perderán.")
+                                         .arg(p.codigoCompleto(), cambiosEntre(p, ahora))
+                                   : tr("Mientras editaba la pregunta %1, otra persona la ha borrado.").arg(p.codigoCompleto()),
+                             QMessageBox::NoButton, this);
+            //: Botón, cuando otra persona ha cambiado (o borrado) la pregunta que se estaba editando
+            QPushButton *guardarMia = caja.addButton(sigue ? tr("Guardar la mía de todas formas") : tr("Guardarla de nuevo"),
+                                                     QMessageBox::DestructiveRole);
+            //: Botón, cuando otra persona ha cambiado la pregunta que se estaba editando: vuelve al editor
+            QPushButton *seguir = caja.addButton(tr("Seguir editando"), QMessageBox::RejectRole);
+            //: Botón, cuando otra persona ha cambiado la pregunta que se estaba editando: se queda con la de la otra
+            QPushButton *descartar = caja.addButton(tr("Descartar la mía"), QMessageBox::ActionRole);
+            caja.setDefaultButton(seguir);
+            caja.exec();
+            if (caja.clickedButton() == descartar) {
+                emit bancoEditado(sigue ? nueva.id : 0);   // para ver la de la otra persona
+                return DialogoPregunta::Cerrar;
+            }
+            if (caja.clickedButton() != guardarMia)
+                continue;
+            // Encima de lo que haya ahora (o, si se ha borrado, como pregunta nueva).
+            nueva.revision = sigue ? ahora.revision : 0;
+            if (!sigue)
+                nueva.id = 0;
+            guardadaYa = m_bd->guardarPregunta(nueva);
+        }
+        if (guardadaYa) {
             m_idGuardada = nueva.id;
             if (guardada)
                 *guardada = nueva;
@@ -408,6 +482,15 @@ void PestanaBanco::verificarLista()
         cambiadas << p;
     }
     if (!m_bd->guardarVerificaciones(cambiadas)) {
+        if (m_bd->conflicto()) {
+            // Lo que se iba a dar por verificado ya no es lo que hay: la lista se pone al día para revisarlo.
+            QMessageBox::warning(this, window()->windowTitle(),
+                                 tr("No se ha marcado ninguna: %1\n\nLa lista ya está al día con esos cambios: revise "
+                                    "esas preguntas y vuelva a marcarlas.")
+                                     .arg(m_bd->ultimoError()));
+            emit verificacionCambiada(idSeleccionado());
+            return;
+        }
         QMessageBox::warning(this, window()->windowTitle(), tr("No se pudo guardar la verificación:\n%1").arg(m_bd->ultimoError()));
         return;
     }

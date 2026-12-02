@@ -30,7 +30,7 @@ copiar_plugin() {   # carpeta fichero...
 }
 copiar_plugin platforms 'libqxcb.so' 'libqoffscreen.so' 'libqwayland-*.so'
 copiar_plugin xcbglintegrations '*.so'
-copiar_plugin sqldrivers 'libqsqlite.so'
+copiar_plugin sqldrivers 'libqsqlite.so' 'libqsqlpsql.so'
 copiar_plugin imageformats '*.so'
 copiar_plugin iconengines '*.so'
 copiar_plugin platforminputcontexts '*.so'
@@ -44,9 +44,9 @@ for f in qt_es.qm qtbase_es.qm qtbase_en.qm qt_en.qm; do
     [ -e "$QT/translations/$f" ] && cp "$QT/translations/$f" "$P/translations/"
 done
 
-# Bibliotecas: las de Qt, ICU y las de X11 que no suelen venir instaladas. glibc, libstdc++, OpenGL, GTK, CUPS o
-# Wayland son las del sistema.
-incluir='/(libQt6[^/]*|libicu[^/]*|libxcb-(cursor|icccm|image|keysyms|render-util|util|xinerama|xkb|randr|render|shape|shm|sync|xfixes)\.so[^/]*|libxkbcommon(-x11)?\.so[^/]*|libgssapi_krb5\.so[^/]*|libkrb5\.so[^/]*|libkrb5support\.so[^/]*|libk5crypto\.so[^/]*|libcom_err\.so[^/]*|libkeyutils\.so[^/]*|libatomic\.so[^/]*)$'
+# Bibliotecas: las de Qt, ICU y las de X11 que no suelen venir instaladas, y libpq (con su OpenLDAP y su SASL), la del
+# controlador de PostgreSQL. glibc, libstdc++, OpenGL, GTK, CUPS, Wayland, OpenSSL o GnuTLS son las del sistema.
+incluir='/(libQt6[^/]*|libicu[^/]*|libpq\.so[^/]*|libldap-2\.5\.so[^/]*|liblber-2\.5\.so[^/]*|libsasl2\.so[^/]*|libxcb-(cursor|icccm|image|keysyms|render-util|util|xinerama|xkb|randr|render|shape|shm|sync|xfixes)\.so[^/]*|libxkbcommon(-x11)?\.so[^/]*|libgssapi_krb5\.so[^/]*|libkrb5\.so[^/]*|libkrb5support\.so[^/]*|libk5crypto\.so[^/]*|libcom_err\.so[^/]*|libkeyutils\.so[^/]*|libatomic\.so[^/]*)$'
 while :; do
     nuevas=0
     while IFS= read -r f; do
@@ -74,13 +74,17 @@ cp /extra/instalar.sh "$P/instalar.sh"
 cp /extra/LEEME.txt "$P/LEEME.txt"
 chmod 755 "$P/GeneradorExamenes" "$P/instalar.sh" "$P/bin/GeneradorExamenes"
 
+test -e "$P/plugins/sqldrivers/libqsqlpsql.so" || { echo "Falta el controlador de PostgreSQL de Qt (libqsqlpsql.so)" >&2; exit 1; }
+test -e "$P/lib/libpq.so.5" || { echo "Falta libpq en el paquete" >&2; exit 1; }
 echo '--- dependencias que quedan al sistema (binario y complementos principales)'
-for f in "$P/bin/GeneradorExamenes" "$P/plugins/platforms/libqxcb.so" "$P/plugins/sqldrivers/libqsqlite.so"; do
+for f in "$P/bin/GeneradorExamenes" "$P/plugins/platforms/libqxcb.so" "$P/plugins/sqldrivers/libqsqlite.so" \
+         "$P/plugins/sqldrivers/libqsqlpsql.so"; do
     ldd "$f" | awk '{print $1, $3}' | grep -v "$P" | awk '{print $1}'
 done | sort -u | tr '\n' ' '
 echo
-echo '--- sin resolver en el binario y en xcb/sqlite'
-for f in "$P/bin/GeneradorExamenes" "$P/plugins/platforms/libqxcb.so" "$P/plugins/sqldrivers/libqsqlite.so"; do
+echo '--- sin resolver en el binario y en xcb/sqlite/psql'
+for f in "$P/bin/GeneradorExamenes" "$P/plugins/platforms/libqxcb.so" "$P/plugins/sqldrivers/libqsqlite.so" \
+         "$P/plugins/sqldrivers/libqsqlpsql.so"; do
     ldd "$f" | grep 'not found' || true
 done
 

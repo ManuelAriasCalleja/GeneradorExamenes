@@ -54,6 +54,8 @@ Después, los temas se crean en <i>Editar → Temas…</i> (ver <a href="#temas"
 </ul>
 <p>La barra de estado, abajo, dice qué banco está abierto, cuántos temas y preguntas tiene y cuántas de ellas están
 activas. El título de la ventana lleva el nombre de su asignatura.</p>
+<p>El banco puede estar también en un servidor, para que trabajen en él varias personas a la vez, cada una desde su
+ordenador: ver <a href="#servidor">Un banco en un servidor, para varias personas</a>.</p>
 
 <table width="100%" cellpadding="8" cellspacing="0"><tr><td bgcolor="#e7f1fb" style="color: #0b3c6b; border-color: #b6d4f2">
 Todo el banco está en ese único fichero: también el nombre de la asignatura, los repartos de preguntas por tema, las
@@ -871,8 +873,9 @@ explicación o la imagen) conserva su verificación, aunque el JSON diga que no 
 antes de verificarla, y suma las personas que diga el JSON. Si ha cambiado, se queda con la del JSON o, si el JSON no
 la dice (uno escrito a mano o por una IA), sin verificar: lo verificado era otro texto. Al terminar se dice cuántas
 verificaciones se han conservado, añadido o quitado.</p>
-<p>Cada ordenador tiene su propia copia del banco: lo que se verifica en uno no aparece en otro. Para juntar el
-trabajo de dos copias (por ejemplo, la de casa y la del trabajo), exporte el JSON en una (<i>Archivo → Exportar
+<p>Con un banco en un fichero, cada ordenador tiene su propia copia: lo que se verifica en uno no aparece en otro
+(con un banco en un servidor, en cambio, todos trabajan en el mismo: ver <a href="#servidor">Un banco en un servidor,
+para varias personas</a>). Para juntar el trabajo de dos copias (por ejemplo, la de casa y la del trabajo), exporte el JSON en una (<i>Archivo → Exportar
 preguntas (JSON)…</i>) y, en la otra, use <i>Archivo → Importar las verificaciones (JSON)…</i>: añade sus
 verificaciones a las preguntas que son iguales en las dos, juntando las personas, sin cambiar nada más ni quitar
 ninguna. Antes guarda una <a href="#copias">copia de seguridad</a>, y al terminar dice cuáles no ha tocado porque en
@@ -1072,6 +1075,9 @@ a ella, con la fecha y la hora en el nombre (<tt>copias/preguntas_2026-10-22_153
 dónde la ha dejado. Si la importación falla, la base de datos no cambia y la copia se borra.</p>
 <p>Para volver atrás, abra la copia con <i>Archivo → Abrir banco de preguntas…</i> o, con el programa cerrado,
 cópiela sobre el banco.</p>
+<p>Con un banco en un servidor, la copia se guarda en un fichero de este ordenador, en la carpeta de datos del
+programa (el mensaje de antes de importar dice cuál). Además, <i>Archivo → Guardar una copia del banco en un
+fichero…</i> guarda una copia de todo el banco cuando se quiera, esté en un servidor o en un fichero.</p>
 
 <h3><a name="docx"></a>Desde el documento de preguntas</h3>
 <p>Cuando el equipo docente publica una versión nueva del documento Word de preguntas, quien mantiene el banco la
@@ -1085,6 +1091,86 @@ la importa con
 <tr><td><tt>MEJORAR</tt>, <tt>REFINAR</tt>, <tt>DEFINIR …</tt></td><td>Marcada para revisar.</td></tr>
 <tr><td><tt>PSEUDORREPETIDA … TEMA1 preg 7</tt></td><td>Enlazada como pseudorrepetida con <tt>T1-7</tt>.</td></tr>
 </table>
+
+<!-- ======================================================================================================= -->
+<h2><a name="servidor"></a>Un banco en un servidor, para varias personas</h2>
+
+<p>Para que varias personas trabajen a la vez en el mismo banco (por ejemplo, el equipo docente verificando las
+preguntas, cada una desde su ordenador), el banco puede estar en un servidor de bases de datos PostgreSQL en lugar de
+en un fichero. Todas ven el mismo banco: lo que una verifica, corrige o registra lo ven las demás en unos segundos,
+sin hacer nada.</p>
+<p>Trabajar con un fichero sigue siendo igual que siempre: un banco en un servidor es una posibilidad más, y se puede
+pasar de uno a otro cuando se quiera.</p>
+
+<h3><a name="servidor-conectar"></a>Conectarse</h3>
+<p><i>Archivo → Conectarse a un banco en un servidor…</i> (o, al arrancar sin banco, <b>Conectarse a un
+servidor…</b>) pide los datos de la conexión, que da quien administra el servidor:</p>
+<ul>
+<li><b>Servidor</b> y <b>Puerto</b>: el nombre (o la dirección) del servidor y su puerto, casi siempre 5432.</li>
+<li><b>Base de datos</b>: la del banco en el servidor. Cada asignatura tiene la suya.</li>
+<li><b>Usuario</b> y <b>Contraseña</b>: los de cada persona.</li>
+<li><b>Cifrado</b>: si la conexión va cifrada. <b>Si el servidor lo admite</b> sirve casi siempre; si quien
+administra el servidor lo pide, <b>Siempre</b> o <b>Siempre, comprobando el certificado del servidor</b>.</li>
+<li><b>Recordar la contraseña en este ordenador</b>: la guarda en el fichero de contraseñas de PostgreSQL de su
+usuario (<tt>~/.pgpass</tt> en Linux y macOS, <tt>%APPDATA%\postgresql\pgpass.conf</tt> en Windows), que solo puede
+leer usted, para no tener que escribirla cada vez. Si se quita la casilla y se conecta, se olvida.</li>
+</ul>
+<p>Si no se puede conectar, el diálogo sigue abierto y dice por qué (la contraseña, el nombre del servidor, la red
+privada de la universidad…), y el banco que estaba abierto sigue abierto. Una vez conectado, el programa abre ese
+banco cada vez que arranca, como haría con un fichero; si un día no puede conectarse, vuelve a pedir los datos de la
+conexión y deja abrir otro banco.</p>
+<p>La barra de estado y <i>Ayuda → Acerca de…</i> dicen a qué banco se está conectado y con qué usuario, como
+«banco_asignatura en servidor.universidad.es (persona)».</p>
+
+<h3><a name="servidor-pasar"></a>Pasar un banco al servidor</h3>
+<p>Quien administra el servidor crea vacía la base de datos del banco. La primera vez que alguien se conecta a ella,
+el programa prepara sus tablas y, como está vacía, ofrece copiar en ella el banco que estaba abierto: sus temas, sus
+preguntas con su verificación, los verificadores, el historial de convocatorias y sus opciones. El banco que estaba
+abierto no cambia. Si no se copia, pide el nombre de la asignatura, como con un banco nuevo, y las preguntas se pueden
+importar después de un JSON.</p>
+
+<h3><a name="servidor-varios"></a>Varias personas a la vez</h3>
+<ul>
+<li>Lo que cambia otra persona (una pregunta corregida o verificada, un tema, una convocatoria registrada) aparece
+solo en la lista, en la ficha y en las marcas de verificación de los exámenes de la ventana, y la barra de estado lo
+dice. Si en ese momento hay un diálogo abierto (el editor, <b>Verificar…</b>), se pone al día al cerrarlo.</li>
+<li>Si dos personas cambian la misma pregunta a la vez, no se pierde nada sin avisar. Al guardar en el editor una
+pregunta que otra persona ha cambiado mientras tanto, el programa dice qué ha cambiado (el enunciado, las opciones,
+la verificación…) y deja elegir: <b>Guardar la mía de todas formas</b> (los cambios de la otra persona se pierden),
+<b>Seguir editando</b> o <b>Descartar la mía</b> (y quedarse con la suya). Si la otra persona la ha borrado,
+<b>Guardarla de nuevo</b> la vuelve a crear.</li>
+<li>En <b>Verificar…</b>, si otra persona ha cambiado la pregunta que se está viendo, la verificación no se guarda: la
+pregunta pasa a verse como está ahora en el banco, para revisarla de nuevo. Al marcar como verificadas todas las de
+la lista, si alguna ha cambiado no se marca ninguna, y la lista se pone al día.</li>
+<li>Lo que es de cada persona no se comparte: el último reparto de preguntas por tema, los últimos verificadores
+marcados, el JSON enlazado (y si se mantiene al día) y las carpetas de las exportaciones se guardan en la
+configuración de cada ordenador. Las demás opciones de la pestaña <b>Generar examen</b> son del banco y las comparten
+todos; al guardarlas, cada uno escribe solo las que ha cambiado, sin pisar las que haya cambiado otro.</li>
+<li><b>Reemplazar todo</b>, al importar un JSON, borra el banco para todos: úselo de acuerdo con los demás.</li>
+</ul>
+
+<h3><a name="servidor-copias"></a>Copias y trabajo sin conexión</h3>
+<ul>
+<li><i>Archivo → Guardar una copia del banco en un fichero…</i> guarda todo el banco en un fichero <tt>.db</tt> de
+este ordenador. Sirve de copia de seguridad y para trabajar sin conexión: se abre con <i>Archivo → Abrir banco de
+preguntas…</i>. Lo que se cambie en ella no pasa solo al servidor: para llevar las verificaciones, exporte su JSON e
+impórtelas en el del servidor con <i>Archivo → Importar las verificaciones (JSON)…</i>; para llevar preguntas,
+importe ese JSON con <b>Añadir/actualizar</b>.</li>
+<li>Antes de importar un JSON en un banco del servidor, la <a href="#copias">copia de seguridad</a> se guarda en un
+fichero de este ordenador.</li>
+<li>Las copias de seguridad del propio servidor son cosa de quien lo administra.</li>
+</ul>
+
+<h3><a name="servidor-requisitos"></a>Qué hace falta</h3>
+<p>Un servidor con PostgreSQL 12 o posterior al que se llegue desde los ordenadores del equipo (desde fuera de la
+universidad, quizá a través de su red privada), con una base de datos para cada banco y un usuario para cada persona.
+El documento <tt>docs/servidor_postgresql.md</tt>, que acompaña al código del programa, explica a quien administra el
+servidor cómo prepararlo.</p>
+<p>El programa necesita además el controlador de PostgreSQL de Qt. Los paquetes del programa para Windows y Linux lo
+traen (en Windows hace falta también la biblioteca de Visual C++ de Microsoft, que tienen casi todos: ver su
+<tt>LEEME.txt</tt>); el de macOS, todavía no. Si se ha compilado el programa a mano en Linux, hay que instalarlo (en
+Debian y Ubuntu, el paquete <tt>libqt6sql6-psql</tt>). Si falta, el diálogo de conexión lo dice, y también
+<tt>GeneradorExamenes --postgresql</tt>, desde la línea de órdenes.</p>
 
 <!-- ======================================================================================================= -->
 <h2><a name="moodle"></a>Exportar a Moodle</h2>
@@ -1113,7 +1199,9 @@ y dice cuántas preguntas de cuántos temas se van a exportar.</p>
 de práctica, el tamaño de la ventana y el idioma de la interfaz. Lo que depende de la asignatura va con cada banco (ver
 <a href="#asignaturas">Varias asignaturas</a>): el nombre de la asignatura, el idioma de los exámenes, los repartos de
 preguntas por tema, las instrucciones, lo que va en la cabecera y en el pie, la lista de exámenes, las opciones, la
-puntuación, los verificadores y la carpeta de las exportaciones; la configuración guarda solo una copia de los del último banco abierto. Está en:</p>
+puntuación, los verificadores y la carpeta de las exportaciones; la configuración guarda solo una copia de los del último banco abierto. Con un banco en un servidor,
+la configuración guarda además lo que es de cada persona (ver <a href="#servidor-varios">Varias personas a la
+vez</a>). Está en:</p>
 <ul>
 <li>Linux: <tt>~/.config/UNED/GeneradorExamenes.conf</tt></li>
 <li>Windows: <tt>%APPDATA%\UNED\GeneradorExamenes.ini</tt></li>
@@ -1131,7 +1219,8 @@ del programa, y el botón <b>Acerca de Qt…</b> abre el diálogo de Qt.</p>
 <p>En Windows, para pasar a una versión nueva del programa, borre su carpeta y descomprima la nueva: la configuración
 se conserva.</p>
 <p>Desde la línea de órdenes se puede indicar el banco que se abre: <tt>GeneradorExamenes ruta/del/banco.db</tt>.
-Si no existe, se crea. Con <tt>--comprobar</tt>, se comprueban JSON de preguntas sin abrir el programa (ver
+Si no existe, se crea. Uno de un servidor se indica con su dirección:
+<tt>GeneradorExamenes postgresql://usuario@servidor:5432/base_de_datos</tt>. Con <tt>--comprobar</tt>, se comprueban JSON de preguntas sin abrir el programa (ver
 <a href="#comprobarjson">Comprobar un JSON</a>).</p>
 
 <h3><a name="idioma"></a>Idioma</h3>
@@ -1174,6 +1263,13 @@ editor.</td></tr>
 <p>El fichero del último banco se ha movido, se ha cambiado de nombre o está en un disco que no está conectado. Pulse
 <b>Abrir banco…</b> y búsquelo (el diálogo empieza en la carpeta donde estaba o, si ya no existe, en la más cercana
 que siga existiendo); desde entonces el programa lo abrirá desde su nuevo sitio.</p>
+
+<h3><a name="problema-servidor"></a>No se puede conectar con el banco del servidor</h3>
+<p>El diálogo de conexión dice el motivo. Si el servidor no contesta y está fuera de la universidad, conéctese antes a
+su red privada (VPN). Si dice que el usuario o la contraseña no son correctos, o que no tiene permiso, pregunte a
+quien administra el servidor. Mientras tanto, puede trabajar con una copia del banco en un fichero (ver <a
+href="#servidor-copias">Copias y trabajo sin conexión</a>). Si se corta la conexión mientras se trabaja, el programa
+vuelve a conectarse solo; si no puede, lo dice en la barra de estado y sigue mostrando lo que había.</p>
 
 <h3><a name="problema-historial"></a>«No hay ninguna convocatoria registrada en el historial»</h3>
 <p>Mientras el historial esté vacío, no se evitan las preguntas de las convocatorias anteriores. Si se hicieron fuera

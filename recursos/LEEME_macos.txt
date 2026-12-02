@@ -19,6 +19,9 @@ https://github.com/ManuelAriasCalleja/GeneradorExamenes/issues.
 4. Para ver cómo se usa, abra Ayuda → Manual de uso. El idioma del programa (castellano o inglés) se cambia en
    Editar → Idioma. Los atajos de teclado usan la tecla Cmd donde el manual dice Ctrl.
 
+Esta versión no puede conectarse a bancos en servidores PostgreSQL (Archivo → Conectarse a un banco en un
+servidor): le falta su controlador. Con bancos en ficheros funciona igual que en Windows y Linux.
+
 La ruta del último banco abierto y las opciones se guardan en ~/.config/UNED/GeneradorExamenes.ini.
 Para pasar a una versión nueva, sustituya la aplicación por la nueva: la configuración se conserva.
 
@@ -34,5 +37,6 @@ and open it. The program does not carry Apple's paid signature, so macOS blocks 
 warning, go to System Settings → Privacy & Security, scroll down to Security and click "Open Anyway". The program
 asks for a question bank (a .db file) or creates a new one; no questions come with it. It starts in the language of
 the system if it is English or Spanish; to change it, use Editar → Idioma (Edit → Language). Keyboard shortcuts use
-Cmd where the manual says Ctrl. The program uses Qt, under the LGPL v3: the license notices and texts are in the
+Cmd where the manual says Ctrl. This version cannot connect to banks on PostgreSQL servers (its driver is not
+included); banks in files work as on Windows and Linux. The program uses Qt, under the LGPL v3: the license notices and texts are in the
 Licencias folder (and inside the application, in Contents/Resources/licencias).

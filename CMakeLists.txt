@@ -42,6 +42,8 @@ qt_add_library(nucleo STATIC
     src/idioma.h src/idioma.cpp
     src/comprobadorjson.h src/comprobadorjson.cpp
     src/dialogocomprobacion.h src/dialogocomprobacion.cpp
+    src/dialogoconexion.h src/dialogoconexion.cpp
+    src/servidor.h src/servidor.cpp
     src/basedatos.h src/basedatos.cpp
     src/generador.h src/generador.cpp
     src/enunciado.h src/enunciado.cpp
@@ -177,6 +179,22 @@ if(WIN32)
         include(InstallRequiredSystemLibraries)
         set(bibliotecas_compilador ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS})
     endif()
+    # Lo que necesita el controlador de PostgreSQL de Qt (qsqlpsql.dll, que copia windeployqt): libpq.dll y sus DLL,
+    # de la carpeta bin de un PostgreSQL instalado (por omisión, la de la variable de entorno PGBIN, que tienen las
+    # máquinas de GitHub), con sus licencias (ver cmake/libpq_windows.cmake).
+    set(LIBPQ_DIR "$ENV{PGBIN}" CACHE PATH "Carpeta con libpq.dll y sus DLL (la bin de un PostgreSQL), para el paquete")
+    if(MINGW)
+        set(herramienta_dependencias objdump)
+        set(orden_dependencias "${CMAKE_OBJDUMP}")
+    else()
+        find_program(DUMPBIN dumpbin)
+        set(herramienta_dependencias dumpbin)
+        set(orden_dependencias "${DUMPBIN}")
+    endif()
+    set(copiar_libpq COMMAND ${CMAKE_COMMAND} -DORIGEN=${LIBPQ_DIR} -DDESTINO=${CMAKE_BINARY_DIR}/paquete/GeneradorExamenes
+                             -DLICENCIAS=${CMAKE_CURRENT_SOURCE_DIR}/licencias/windows
+                             -DHERRAMIENTA=${herramienta_dependencias} -DORDEN=${orden_dependencias}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/libpq_windows.cmake)
     set(copiar_bibliotecas_compilador)
     if(bibliotecas_compilador)
         set(copiar_bibliotecas_compilador COMMAND ${CMAKE_COMMAND} -E copy ${bibliotecas_compilador} paquete/GeneradorExamenes)
@@ -214,6 +232,7 @@ if(WIN32)
         ${copiar_bibliotecas_compilador}
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${LICENCIAS} paquete/GeneradorExamenes/licencias
         ${copiar_licencias_compilador}
+        ${copiar_libpq}
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/recursos/LEEME_windows.txt paquete/GeneradorExamenes/LEEME.txt
         COMMAND ${CMAKE_COMMAND} -E chdir paquete ${CMAKE_COMMAND} -E tar cf ../${zip} --format=zip GeneradorExamenes
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
@@ -338,7 +357,7 @@ if(PRUEBAS AND Qt6Test_FOUND)
         file(TO_CMAKE_PATH "${fuentes_windows}" fuentes_windows)
         list(APPEND entorno_pruebas "QT_QPA_FONTDIR=${fuentes_windows}")
     endif()
-    foreach(prueba generador estilo enunciado basedatos maqueta docx sondas parecidas moodle anteriores interfaz comprobador idiomas bancos_reales)
+    foreach(prueba generador estilo enunciado basedatos servidor maqueta docx sondas parecidas moodle anteriores interfaz comprobador idiomas bancos_reales)
         qt_add_executable(prueba_${prueba} tests/prueba_${prueba}.cpp tests/datos_prueba.h)
         target_link_libraries(prueba_${prueba} PRIVATE nucleo Qt6::Test)
         add_test(NAME ${prueba} COMMAND prueba_${prueba})

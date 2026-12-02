@@ -221,14 +221,36 @@ bool DialogoVerificar::guardar()
     if (m_actual < 0 || m_panel->sinCambios())
         return true;
     Pregunta &p = m_preguntas[m_actual];
-    if (!m_bd->guardarVerificacion(p.id, m_panel->verificada(), m_panel->verificadores())) {
-        QMessageBox::warning(this, windowTitle(), tr("No se pudo guardar la verificación:\n%1").arg(m_bd->ultimoError()));
+    Pregunta nueva = p;
+    nueva.verificada = m_panel->verificada();
+    nueva.verificadores = nueva.verificada ? m_panel->verificadores() : QStringList();
+    if (!m_bd->guardarVerificacion(nueva)) {
+        if (!m_bd->conflicto()) {
+            QMessageBox::warning(this, windowTitle(), tr("No se pudo guardar la verificación:\n%1").arg(m_bd->ultimoError()));
+            return false;
+        }
+        // Con varias personas a la vez en un servidor: lo que se ha revisado ya no es lo que hay en el banco.
+        Pregunta ahora;
+        if (!m_bd->pregunta(p.id, &ahora)) {
+            m_panel->ponerPregunta(p);   // sin los cambios, que ya no se pueden guardar: se puede seguir con otra
+            QMessageBox::warning(this, windowTitle(),
+                                 tr("Otra persona ha borrado la pregunta %1 mientras la tenía abierta: su verificación no "
+                                    "se ha guardado.").arg(p.codigoCompleto()));
+            emit verificacionGuardada(p.id);
+            return true;
+        }
+        p = ahora;
+        m_cambiadas.insert(p.id, m_actual);
+        mostrar(m_actual);
+        m_aviso->setText(tr("Otra persona ha cambiado esta pregunta mientras la tenía abierta, así que su verificación no "
+                            "se ha guardado. Ahora se ve como está en el banco: revísela de nuevo."));
+        m_aviso->show();
+        emit verificacionGuardada(p.id);
         return false;
     }
-    if (!p.verificada && m_panel->verificada())
+    if (!p.verificada && nueva.verificada)
         m_atencion.contarVerificada();
-    p.verificada = m_panel->verificada();
-    p.verificadores = p.verificada ? m_panel->verificadores() : QStringList();
+    p = nueva;
     m_cambiadas.insert(p.id, m_actual);
     m_panel->recordar();
     m_panel->ponerPregunta(p);
@@ -300,7 +322,9 @@ void DialogoVerificar::editarActual()
 
 void DialogoVerificar::done(int resultado)
 {
-    guardar();
+    // Si otra persona ha cambiado la pregunta mientras tanto, se queda abierto para que se vea cómo está ahora.
+    if (!guardar() && m_bd->conflicto())
+        return;
     QDialog::done(resultado);
 }
 

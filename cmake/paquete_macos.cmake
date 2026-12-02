@@ -19,6 +19,8 @@ file(COPY "${APP}" DESTINATION "${PAQUETE}")
 ejecutar("${MACDEPLOYQT}" "${copia}")
 
 # De los controladores de bases de datos, solo el de SQLite: los demás necesitan bibliotecas que no van en el paquete.
+# Tampoco el de PostgreSQL (los bancos en un servidor): necesitaría una libpq para procesadores Apple e Intel, con su
+# OpenSSL, y no hay un Mac para probarlo. Sin él, el diálogo de conexión dice que falta.
 file(GLOB controladores "${copia}/Contents/PlugIns/sqldrivers/*")
 foreach(f IN LISTS controladores)
     if(NOT f MATCHES "libqsqlite")

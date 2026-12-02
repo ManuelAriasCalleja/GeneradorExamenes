@@ -14,9 +14,11 @@
 // existiendo; si no se ha abierto ninguno nunca, la de los documentos.
 inline QString carpetaBancos(const QString &rutaAbierta, const QString &rutaUltimo)
 {
-    if (!rutaAbierta.isEmpty())
+    // La dirección de un banco de un servidor (postgresql://…) no es de ninguna carpeta.
+    const auto esFichero = [](const QString &ruta) { return !ruta.isEmpty() && !ruta.contains(QLatin1String("://")); };
+    if (esFichero(rutaAbierta))
         return QFileInfo(rutaAbierta).absolutePath();
-    if (!rutaUltimo.isEmpty()) {
+    if (esFichero(rutaUltimo)) {
         QString ruta = QFileInfo(rutaUltimo).absolutePath();
         while (!QFileInfo(ruta).isDir() && ruta != QFileInfo(ruta).absolutePath())
             ruta = QFileInfo(ruta).absolutePath();

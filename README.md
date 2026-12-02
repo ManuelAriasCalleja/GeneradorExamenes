@@ -1,7 +1,8 @@
 # Generador de exámenes tipo test
 
 Programa en C++/Qt 6 que genera exámenes tipo test eligiendo al azar preguntas de una base de datos SQLite,
-con el número de preguntas que se indique de cada tema.
+con el número de preguntas que se indique de cada tema. Para que varias personas trabajen a la vez en el mismo banco,
+este puede estar también en un servidor PostgreSQL (ver «Un banco en un servidor»).
 
 Vale para cualquier asignatura, y para varias a la vez: cada banco (base de datos) lleva el nombre de su asignatura,
 sus temas, tantos como tenga, sus repartos de preguntas por tema, su historial de convocatorias (así, al generar se
@@ -19,12 +20,13 @@ Requisitos: Qt 6 (módulos Widgets, Sql con el driver SQLite y PrintSupport), CM
 En Debian/Ubuntu: `sudo apt install qt6-base-dev libqt6sql6-sqlite qt6-tools-dev qt6-l10n-tools cmake g++`.
 `qt6-tools-dev` y `qt6-l10n-tools` (Qt Linguist) compilan las traducciones; sin ellas, el programa solo sale en
 castellano (ver «Idiomas»). Opcionalmente, Qt PDF (6.4 o posterior; `qt6-pdf-dev`) para leer los PDF de los
-exámenes anteriores; sin él, se pega su texto.
+exámenes anteriores; sin él, se pega su texto. Para los bancos en un servidor, el driver PostgreSQL de Qt
+(`libqt6sql6-psql`); sin él, el programa funciona igual con ficheros y el diálogo de conexión dice qué falta.
 
 ```sh
 cmake -S . -B build
 cmake --build build
-./build/GeneradorExamenes            # o: ./build/GeneradorExamenes ruta/del/banco.db
+./build/GeneradorExamenes            # o: ./build/GeneradorExamenes ruta/del/banco.db (o postgresql://…)
 ```
 
 Las preguntas no están en el repositorio (ver «Bancos de preguntas»). El programa abre el último banco de
@@ -126,6 +128,18 @@ ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build-sanitizadores --output-on-fai
 ```
 
 Ver `docs/revision_errores.md` (lo que se ha buscado y encontrado).
+
+Las de los bancos en un servidor (`prueba_servidor`) necesitan un PostgreSQL y el driver de Qt (`libqt6sql6-psql`);
+sin la variable `PRUEBAS_POSTGRESQL` se saltan, salvo las que no lo necesitan. Con un PostgreSQL de prueba en Docker
+(el usuario tiene que poder crear bases de datos: cada prueba crea la suya y la borra al acabar):
+
+```sh
+docker run -d --name pg-pruebas -e POSTGRES_USER=pruebas -e POSTGRES_PASSWORD=pruebas -p 127.0.0.1:55432:5432 postgres:17
+PRUEBAS_POSTGRESQL='postgresql://pruebas@127.0.0.1:55432/pruebas?sslmode=disable' PGPASSWORD=pruebas \
+    ctest --test-dir build --output-on-failure
+```
+
+Con la variable puesta, que falte el driver es un fallo, no un motivo para saltarlas.
 
 ## Uso
 
@@ -339,6 +353,48 @@ examen. El parecido compara trozos de palabras del enunciado y de las opciones; 
 de una pregunta sale entre las tres más parecidas en ocho de cada diez casos. *Duplicar como variante* y las
 variantes nuevas toman la siguiente letra libre (si la pregunta existente no tiene letra, cuenta como la «a»).
 
+## Un banco en un servidor
+
+Además de en un fichero SQLite, un banco puede estar en un servidor PostgreSQL (*Archivo → Conectarse a un banco en un
+servidor…*), para que el equipo docente trabaje en él a la vez, cada persona desde su ordenador: lo que cambia una lo
+ven las demás en unos segundos. Trabajar con ficheros sigue igual. Cómo preparar el servidor (la máquina, la base de
+datos, los usuarios, el cifrado y las copias): `docs/servidor_postgresql.md`. Lo que ve cada persona: el apartado «Un
+banco en un servidor, para varias personas» del manual.
+
+- `BaseDatos` trabaja igual con los dos (`BaseDatos::abrir()` recibe una ruta o una dirección
+  `postgresql://usuario@servidor:puerto/base?sslmode=…`, que es lo que se guarda como último banco abierto): las
+  mismas tablas, creadas por el programa la primera vez que se conecta a una base de datos vacía, y puestas al día por
+  la primera versión nueva que se conecte (con la versión del esquema en `ajustes.version_esquema`, en lugar del
+  `PRAGMA user_version` de SQLite). La conexión con el servidor la describe `Conexion` (`src/servidor.h`).
+- Concurrencia optimista: cada pregunta tiene una revisión (`preguntas.revision`, desde la versión 6 del esquema, también
+  en SQLite) que sube con cada cambio. Guardar una pregunta o su verificación comprueba que sigue en la revisión que
+  se leyó; si no, no guarda nada y `BaseDatos::conflicto()` lo dice. Entonces el editor dice qué ha cambiado y deja
+  guardar la propia de todas formas, seguir editando o quedarse con la de la otra persona, y el diálogo de verificar
+  enseña la pregunta como está ahora.
+- Avisos de cambios: unos disparadores hacen `NOTIFY generador_examenes` con cada cambio, y la ventana, que escucha el
+  canal (`BaseDatos::avisarDeCambios()`), recarga el banco (juntando los avisos seguidos, y cuando no hay ningún diálogo
+  abierto).
+- Si se corta la conexión, `BaseDatos` vuelve a conectarse una vez antes de dar por fallida una orden (no a mitad de
+  una transacción).
+- Lo que es de cada persona va en la configuración de cada ordenador y no en el banco: el último reparto, los últimos
+  verificadores marcados, el JSON enlazado y si se mantiene al día, en `bancosEnServidores/<servidor:puerto/base>/…`, y
+  las carpetas de las exportaciones, las de la configuración (las de la ventana). Las demás opciones del banco se guardan mezclando:
+  cada ventana escribe solo las que ha cambiado desde que las leyó.
+- `BaseDatos::copiarEn()` copia un banco entero en otro vacío (de un fichero al servidor, del servidor a un fichero):
+  así se pasa un banco al servidor la primera vez, se guarda una copia en un fichero (*Archivo → Guardar una copia del
+  banco en un fichero…*) y se hace la copia de seguridad de antes de importar un JSON, en la carpeta de datos del
+  programa (`BaseDatos::carpetaCopiasServidor()`).
+- Las contraseñas no las guarda el programa: o se escriben al conectarse o se recuerdan en el fichero de contraseñas de
+  PostgreSQL (`~/.pgpass`, `%APPDATA%\postgresql\pgpass.conf`), que libpq lee solo.
+- El controlador es el complemento QPSQL de Qt, que necesita libpq. `GeneradorExamenes --postgresql` dice si lo carga
+  (sale con 0 si sí). El paquete de Linux lleva el complemento y libpq (con su OpenLDAP y su SASL; OpenSSL y GnuTLS
+  son las del sistema), y su prueba en cada distribución comprueba que se carga. El de Windows lleva el complemento (lo
+  copia `windeployqt`) y libpq con sus DLL, de la carpeta bin de un PostgreSQL instalado (`-DLIBPQ_DIR=…`; por
+  omisión, la de la variable `PGBIN`, que tienen las máquinas de GitHub), con sus licencias (`cmake/libpq_windows.cmake`,
+  `licencias/windows`); la biblioteca de Visual C++ que usa libpq se deja a Windows, y el flujo de GitHub comprueba que
+  el programa del paquete carga el controlador. El de macOS no lo lleva (necesitaría una libpq universal y no hay un Mac
+  para probarlo): allí el diálogo de conexión dice que falta.
+
 ## Idiomas
 
 Hay dos idiomas, independientes (ver `src/idioma.h`):
@@ -401,12 +457,13 @@ campos), los ejemplos, la ayuda y la guía `docs/redactar_preguntas.md`.
 | `.github/workflows/windows.yml` | Prepara en GitHub los paquetes de Windows y macOS (se lanza a mano o con una etiqueta `v*`). |
 | `cmake/paquete_macos.cmake` | Prepara el `.dmg` de macOS (objetivo `paquete`). |
 | `empaquetado/linux/` | Prepara y prueba el paquete de Linux (`generar.sh`, con Docker): la imagen en la que se compila, lo que se añade al paquete (el lanzador, `instalar.sh` y el `LEEME.txt`) y la prueba en cada distribución. |
-| `licencias/` | Avisos y textos de las licencias que van en la carpeta `licencias` de los paquetes: Qt, con la LGPL v3 (`LEEME.txt.in`, al que CMake pone la versión de Qt). |
+| `licencias/` | Avisos y textos de las licencias que van en la carpeta `licencias` de los paquetes: Qt, con la LGPL v3 (`LEEME.txt.in`, al que CMake pone la versión de Qt). En `licencias/windows`, las de libpq y sus DLL, que lleva el paquete de Windows (ver «Un banco en un servidor»). |
 | `cmake/compilacion.cmake` | Apunta al compilar la fecha, la hora y el commit de git, que dice el diálogo *Ayuda → Acerca de* junto a la versión. Solo se actualizan cuando se recompila algo del programa. |
 | `herramientas/importar_docx.py` | Convierte el .docx de preguntas en el JSON. |
 | `traducciones/` | Traducciones de la interfaz y de los textos de los exámenes (Qt Linguist), una por idioma. |
 | `herramientas/instalar_lanzador.sh` | Instala (o quita) el lanzador del programa en el menú del escritorio de Linux. |
 | `herramientas/contar_lineas.py`, `herramientas/contar_lineas.sh` | Cuenta las líneas de código del programa y de las pruebas, sin las líneas en blanco ni los comentarios (`-f`: de cada fichero). El `.sh` es para Linux y no necesita Python; el `.py`, para donde lo haya. Dan lo mismo. |
+| `docs/servidor_postgresql.md` | Cómo preparar un banco en un servidor PostgreSQL para que trabaje en él un equipo: la máquina, la base de datos, los usuarios, las conexiones, el cifrado y las copias. |
 | `docs/redactar_preguntas.md` | Guía para escribir preguntas, o pedírselas a Claude: el formato del JSON, el código con su lenguaje y números de línea, y las reglas que se comprueban. |
 | `recursos/` | Manual de uso (`ayuda.html`, el de *Ayuda → Manual de uso*, y `ayuda_en.html` en inglés), esquema JSON del formato de las preguntas (`banco.schema.json`) y JSON de ejemplo (`ejemplo_banco.json`, `ejemplo_banco_en.json`), foto del autor para el diálogo *Ayuda → Acerca de* e icono de la aplicación (`icono.svg`, y `icono_pequeno.svg` para 16 y 24 píxeles). Los PNG de `recursos/icono/` y el `icono.ico` del ejecutable de Windows se generan con `recursos/generar_iconos.sh`. `GeneradorExamenes.desktop.in` es el lanzador del menú del escritorio de Linux. `LEEME_windows.txt` va en el paquete de Windows. |
 | `src/` | Código fuente del programa. |

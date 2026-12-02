@@ -6,6 +6,7 @@
 #include "dialogoanteriores.h"
 #include "dialogoayuda.h"
 #include "dialogocomprobacion.h"
+#include "dialogoconexion.h"
 #include "dialogoestilo.h"
 #include "dialogoexportar.h"
 #include "dialogohistorial.h"
@@ -44,6 +45,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIntValidator>
+#include <QJsonValue>
 #include <QKeySequence>
 #include <QLabel>
 #include <QProgressBar>
@@ -56,6 +58,7 @@
 #include <QMessageBox>
 #include <QPixmap>
 #include <QProcess>
+#include <QTimer>
 #include <QPlainTextEdit>
 #include <QPrintPreviewDialog>
 #include <QPrinter>
@@ -115,6 +118,7 @@ const QStringList kCarpetasDelBanco{QStringLiteral("exportar/carpeta"), QStringL
 
 // Claves de la configuración de cada usuario (QSettings) que se usan en más de un sitio.
 const QString kClaveBanco = QStringLiteral("bd/ruta");                    // el último banco que se abrió
+const QString kClaveConexion = QStringLiteral("bd/ultimaConexion");       // la última conexión con un servidor
 const QString kClaveGeometria = QStringLiteral("ventana/geometria");
 const QString kClaveEscalaVista = QStringLiteral("vista/escala");         // el tamaño de la vista del examen
 const QString kClaveDuracionPractica = QStringLiteral("practica/duracion");
@@ -192,6 +196,13 @@ VentanaPrincipal::VentanaPrincipal(QWidget *parent)
         QDesktopServices::openUrl(QUrl::fromLocalFile(m_abrirCarpeta->property("carpeta").toString()));
     });
     statusBar()->addPermanentWidget(m_abrirCarpeta);
+    // Con un banco de un servidor, los cambios de otras personas: los avisos que llegan seguidos (un JSON importado,
+    // varias preguntas verificadas de una vez) se juntan en uno.
+    m_cambiosDeOtros = new QTimer(this);
+    m_cambiosDeOtros->setSingleShot(true);
+    m_cambiosDeOtros->setInterval(1000);
+    connect(m_cambiosDeOtros, &QTimer::timeout, this, &VentanaPrincipal::cambiosDeOtros);
+    m_bd.avisarDeCambios(this, [this]() { m_cambiosDeOtros->start(); });
     leerConfiguracion();
 }
 
@@ -407,6 +418,14 @@ void VentanaPrincipal::crearMenus()
     QMenu *archivo = menuBar()->addMenu(tr("&Archivo"));
     archivo->addAction(tr("&Abrir banco de preguntas…"), this, &VentanaPrincipal::abrirOtraBaseDatos);
     archivo->addAction(tr("&Nuevo banco de preguntas…"), this, &VentanaPrincipal::nuevaBaseDatos);
+    //: Menú Archivo. El & marca la letra del atajo: no puede ser la de otra orden del menú.
+    archivo->addAction(tr("Conectarse a un banco en un se&rvidor…"), this, &VentanaPrincipal::conectarServidor)
+        ->setToolTip(tr("Abre un banco de preguntas de un servidor PostgreSQL, en el que pueden trabajar varias "
+                        "personas a la vez"));
+    //: Menú Archivo. El & marca la letra del atajo: no puede ser la de otra orden del menú.
+    archivo->addAction(tr("Guardar una c&opia del banco en un fichero…"), this, &VentanaPrincipal::guardarCopiaBanco)
+        ->setToolTip(tr("Copia todo el banco (preguntas, verificación, historial y opciones) en un fichero de este "
+                        "ordenador, para trabajar sin conexión o tener una copia"));
     archivo->addSeparator();
     archivo->addAction(tr("&Importar preguntas (JSON)…"), this, &VentanaPrincipal::importarJson);
     //: Menú Archivo. El & marca la letra del atajo: no puede ser la de otra orden del menú.
@@ -494,19 +513,28 @@ void VentanaPrincipal::crearMenus()
 // ---------------------------------------------------------------------------------------------
 // Base de datos
 
-bool VentanaPrincipal::abrirBaseDatos(const QString &ruta)
+bool VentanaPrincipal::abrirBaseDatos(const QString &ruta, const QString &contrasena, bool avisar)
 {
+    const bool servidor = Conexion::esDireccion(ruta);
     // Las carpetas de la configuración son las del último banco abierto: las toma el que no tenga las suyas solo si
     // es ese (el primero que se abre tras pasar a esta versión, que guarda las opciones en el banco).
     const QString ultimo = QSettings().value(kClaveBanco).toString();
-    const bool carpetasPropias = ultimo.isEmpty() || QFileInfo(ruta).absoluteFilePath() != QFileInfo(ultimo).absoluteFilePath();
+    const bool carpetasPropias = ultimo.isEmpty()
+                                 || (servidor || Conexion::esDireccion(ultimo)
+                                         ? ruta != ultimo
+                                         : QFileInfo(ruta).absoluteFilePath() != QFileInfo(ultimo).absoluteFilePath());
     if (m_bd.abierta()) {
         m_panel->guardarEstadoBanco();
         guardarConfiguracion();
     }
-    if (!m_bd.abrir(ruta)) {
-        QMessageBox::critical(this, windowTitle(),
-                              tr("No se pudo abrir la base de datos\n%1\n\n%2").arg(ruta, m_bd.ultimoError()));
+    m_cambiosDeOtros->stop();
+    if (!m_bd.abrir(ruta, contrasena)) {
+        if (avisar)
+            QMessageBox::critical(this, windowTitle(),
+                                  servidor ? tr("No se pudo abrir el banco del servidor\n%1\n\n%2")
+                                                 .arg(Conexion::deDireccion(ruta).descripcion(),
+                                                      DialogoConexion::explicarError(m_bd.ultimoError()))
+                                           : tr("No se pudo abrir la base de datos\n%1\n\n%2").arg(ruta, m_bd.ultimoError()));
         return false;
     }
     m_resultado = ResultadoGeneracion();
@@ -524,10 +552,13 @@ bool VentanaPrincipal::abrirBaseDatos(const QString &ruta)
     m_panel->ponerAsignaturaDelBanco();
     m_panel->ponerIdiomaDelBanco();
     actualizarTitulo();
-    aplicarOpcionesDelBanco(m_bd.opciones(), carpetasPropias);
+    m_opcionesLeidas = m_bd.opciones();
+    aplicarOpcionesDelBanco(m_opcionesLeidas, carpetasPropias);
     m_panel->ponerUltimoReparto();
     recargarDatos();
-    QSettings().setValue(kClaveBanco, ruta);
+    QSettings().setValue(kClaveBanco, m_bd.ruta());
+    if (m_bd.esServidor())
+        QSettings().setValue(kClaveConexion, m_bd.ruta());
     // Ya, para que la configuración tenga las opciones de este banco y él las suyas aunque el programa no se cierre bien.
     guardarConfiguracion();
     return true;
@@ -535,25 +566,40 @@ bool VentanaPrincipal::abrirBaseDatos(const QString &ruta)
 
 bool VentanaPrincipal::abrirBancoInicial(const QString &rutaIndicada)
 {
-    const QString ruta = rutaIndicada.isEmpty() ? QSettings().value(kClaveBanco).toString()
-                                                : QFileInfo(rutaIndicada).absoluteFilePath();
-    // El de la línea de órdenes se crea si no existe; el de la configuración, no (se habrá movido).
-    if (!ruta.isEmpty() && (!rutaIndicada.isEmpty() || QFileInfo::exists(ruta)) && abrirBaseDatos(ruta))
+    const QString ruta = rutaIndicada.isEmpty() || Conexion::esDireccion(rutaIndicada)
+                             ? (rutaIndicada.isEmpty() ? QSettings().value(kClaveBanco).toString() : rutaIndicada)
+                             : QFileInfo(rutaIndicada).absoluteFilePath();
+    QString problema;
+    if (Conexion::esDireccion(ruta)) {
+        // El de un servidor, con la contraseña recordada en este ordenador; si no se puede, se piden los datos de la
+        // conexión, con el motivo.
+        if (abrirBaseDatos(ruta, QString(), false)
+            || pedirConexion(Conexion::deDireccion(ruta), DialogoConexion::explicarError(m_bd.ultimoError())))
+            return true;
+        problema = tr("No se ha abierto el banco del servidor\n%1\n\nElija otro, cree uno nuevo o vuelva a conectarse.")
+                       .arg(Conexion::deDireccion(ruta).descripcion());
+    } else if (!ruta.isEmpty() && (!rutaIndicada.isEmpty() || QFileInfo::exists(ruta)) && abrirBaseDatos(ruta)) {
+        // El de la línea de órdenes se crea si no existe; el de la configuración, no (se habrá movido).
         return true;
+    }
+    if (problema.isEmpty())
+        problema = ruta.isEmpty() ? tr("Elija el banco de preguntas (fichero .db) con el que quiere trabajar.")
+                                  : tr("No se encuentra el banco de preguntas\n%1\n\n"
+                                       "Elija dónde está o cree uno nuevo.").arg(QDir::toNativeSeparators(ruta));
     while (!m_bd.abierta()) {
-        QMessageBox caja(QMessageBox::Question, windowTitle(),
-                         ruta.isEmpty() ? tr("Elija el banco de preguntas (fichero .db) con el que quiere trabajar.")
-                                        : tr("No se encuentra el banco de preguntas\n%1\n\n"
-                                             "Elija dónde está o cree uno nuevo.").arg(QDir::toNativeSeparators(ruta)),
-                         QMessageBox::NoButton, this);
+        QMessageBox caja(QMessageBox::Question, windowTitle(), problema, QMessageBox::NoButton, this);
         QPushButton *abrir = caja.addButton(tr("Abrir banco…"), QMessageBox::AcceptRole);
         QPushButton *nuevo = caja.addButton(tr("Nuevo banco…"), QMessageBox::ActionRole);
+        //: Botón al arrancar, si no se encuentra el banco: abre uno de un servidor PostgreSQL
+        QPushButton *servidor = caja.addButton(tr("Conectarse a un servidor…"), QMessageBox::ActionRole);
         caja.addButton(tr("Salir"), QMessageBox::RejectRole);
         caja.exec();
         if (caja.clickedButton() == abrir)
             abrirOtraBaseDatos();
         else if (caja.clickedButton() == nuevo)
             nuevaBaseDatos();
+        else if (caja.clickedButton() == servidor)
+            conectarServidor();
         else
             return false;
     }
@@ -602,6 +648,129 @@ void VentanaPrincipal::nuevaBaseDatos()
         importarJson();
 }
 
+void VentanaPrincipal::conectarServidor()
+{
+    if (!puedenDescartarse())
+        return;
+    // La conexión del banco abierto o, si no es de un servidor, la última que se usó.
+    pedirConexion(m_bd.esServidor() ? m_bd.conexion() : Conexion::deDireccion(QSettings().value(kClaveConexion).toString()));
+}
+
+bool VentanaPrincipal::pedirConexion(const Conexion &inicial, const QString &aviso)
+{
+    // La conexión se prueba aparte: el banco abierto no se cierra mientras no se sepa que se puede abrir el otro.
+    BaseDatos delServidor;
+    DialogoConexion dialogo(
+        inicial,
+        [&delServidor](const Conexion &c, const QString &contrasena, QString *error) {
+            if (delServidor.abrir(c.direccion(), contrasena))
+                return true;
+            *error = delServidor.ultimoError();
+            return false;
+        },
+        aviso, this);
+    if (dialogo.exec() != QDialog::Accepted)
+        return false;
+    // Un banco del servidor vacío: así se pasa a él el banco que se tenía abierto.
+    const bool vacio = delServidor.vacio();
+    bool copiado = false;
+    if (vacio && m_bd.abierta() && m_bd.ruta() != delServidor.ruta()) {
+        QMessageBox caja(QMessageBox::Question, windowTitle(),
+                         tr("El banco del servidor está vacío. ¿Quiere copiar en él el banco que tiene abierto?\n\n%1\n\n"
+                            "Se copian sus temas, sus preguntas con su verificación, los verificadores, el historial de "
+                            "convocatorias y sus opciones. El banco que tiene abierto no cambia.")
+                             .arg(m_bd.descripcion()),
+                         QMessageBox::NoButton, this);
+        //: Botón: copia en el banco vacío del servidor el banco que estaba abierto
+        QPushButton *copiar = caja.addButton(tr("Copiar el banco"), QMessageBox::AcceptRole);
+        //: Botón: deja vacío el banco del servidor (no copia en él el que estaba abierto)
+        caja.addButton(tr("Dejarlo vacío"), QMessageBox::RejectRole);
+        caja.exec();
+        if (caja.clickedButton() == copiar) {
+            // Con lo último de la ventana (sus opciones, el último reparto).
+            m_panel->guardarEstadoBanco();
+            guardarConfiguracion();
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            copiado = m_bd.copiarEn(delServidor);
+            QApplication::restoreOverrideCursor();
+            if (!copiado)
+                QMessageBox::warning(this, windowTitle(), tr("No se ha podido copiar el banco:\n%1").arg(m_bd.ultimoError()));
+        }
+    }
+    delServidor.cerrar();
+    if (!abrirBaseDatos(dialogo.conexion().direccion(), dialogo.contrasena()))
+        return false;
+    if (copiado) {
+        QMessageBox::information(this, windowTitle(),
+                                 tr("Se ha copiado el banco en el servidor:\n%1\n\nDesde ahora se trabaja con el del servidor.")
+                                     .arg(m_bd.descripcion()));
+    } else if (vacio) {
+        QString asignatura;
+        if (pedirTexto(this, tr("Nuevo banco de preguntas"),
+                       tr("Nombre de la asignatura del banco (va en la cabecera de los exámenes):"), &asignatura)
+            && !asignatura.isEmpty()) {
+            m_bd.guardarAsignatura(asignatura);
+            m_panel->ponerAsignaturaDelBanco();
+            actualizarTitulo();
+        }
+    }
+    return true;
+}
+
+void VentanaPrincipal::guardarCopiaBanco()
+{
+    if (!m_bd.abierta())
+        return;
+    //: Nombre que se propone para la copia de un banco en un fichero: %1 es el del banco
+    const QString propuesta = QDir(m_bd.carpeta()).filePath(tr("%1_copia.db").arg(m_bd.nombre()));
+    const QString ruta = QFileDialog::getSaveFileName(this, tr("Guardar una copia del banco"), propuesta,
+                                                      tr("Bases de datos SQLite (*.db)"));
+    if (ruta.isEmpty())
+        return;
+    if (!m_bd.esServidor() && QFileInfo(ruta).absoluteFilePath() == QFileInfo(m_bd.ruta()).absoluteFilePath()) {
+        QMessageBox::warning(this, windowTitle(), tr("Esa base de datos está abierta; elija otro nombre."));
+        return;
+    }
+    // El diálogo ya ha preguntado si sustituirlo.
+    if (QFileInfo::exists(ruta) && !QFile::remove(ruta)) {
+        QMessageBox::warning(this, windowTitle(), tr("No se puede sustituir %1").arg(QDir::toNativeSeparators(ruta)));
+        return;
+    }
+    BaseDatos copia;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const bool abierta = copia.abrir(ruta);
+    const bool copiado = abierta && m_bd.copiarEn(copia);
+    QApplication::restoreOverrideCursor();
+    const QString error = abierta ? m_bd.ultimoError() : copia.ultimoError();
+    copia.cerrar();
+    if (!copiado) {
+        QFile::remove(ruta);
+        QMessageBox::warning(this, windowTitle(), tr("No se ha podido guardar la copia del banco:\n%1").arg(error));
+        return;
+    }
+    QString mensaje = tr("Se ha guardado una copia del banco en:\n%1").arg(QDir::toNativeSeparators(ruta));
+    if (m_bd.esServidor())
+        mensaje += tr("\n\nPara trabajar con ella sin conexión, ábrala con Archivo → Abrir banco de preguntas. Lo que "
+                      "cambie en ella no pasa solo al banco del servidor: para llevarlo, exporte sus preguntas a un JSON "
+                      "e impórtelo en el del servidor, o importe solo sus verificaciones.");
+    QMessageBox::information(this, windowTitle(), mensaje);
+}
+
+void VentanaPrincipal::cambiosDeOtros()
+{
+    if (!m_bd.abierta())
+        return;
+    // Con un diálogo encima (editando una pregunta, verificando...), cuando se cierre: lo que hay detrás no cambia
+    // mientras tanto, y lo que se guarde en él lo comprueba la revisión de cada pregunta.
+    if (QApplication::activeModalWidget() || QApplication::activePopupWidget()) {
+        m_cambiosDeOtros->start(2000);
+        return;
+    }
+    // La lista, el JSON del banco (si se mantiene al día) y la verificación de las preguntas de los exámenes.
+    verificacionCambiada(m_banco->idSeleccionado());
+    statusBar()->showMessage(tr("Puesto al día con los cambios de otras personas en el banco."), 6000);
+}
+
 void VentanaPrincipal::importarJson()
 {
     const QString ruta = QFileDialog::getOpenFileName(this, tr("Importar preguntas"), QString(),
@@ -614,13 +783,19 @@ void VentanaPrincipal::importarJson()
         if (comprobacion.exec() != QDialog::Accepted)
             return;
     }
+    const QString copia =
+        m_bd.esServidor()
+            ? tr("Antes de importar se guarda una copia de seguridad del banco del servidor en un fichero de este "
+                 "ordenador, en la carpeta %1.")
+                  .arg(QDir::toNativeSeparators(BaseDatos::carpetaCopiasServidor()))
+            : tr("Antes de importar se guarda una copia de seguridad de la base de datos en la carpeta «copias», junto a "
+                 "ella.");
     QMessageBox caja(QMessageBox::Question, windowTitle(),
                      tr("¿Cómo quiere importar las preguntas?\n\n"
                         "Añadir/actualizar: las preguntas con el mismo tema, número y variante se sobrescriben; el resto se conservan.\n"
                         "Reemplazar todo: se borran antes todos los temas y preguntas.\n\n"
-                        "La verificación de las preguntas que no cambian se conserva, aunque el JSON no la tenga. Antes "
-                        "de importar se guarda una copia de seguridad de la base de datos en la carpeta «copias», junto "
-                        "a ella."),
+                        "La verificación de las preguntas que no cambian se conserva, aunque el JSON no la tenga. %1")
+                         .arg(copia),
                      QMessageBox::NoButton, this);
     QPushButton *anadir = caja.addButton(tr("Añadir/actualizar"), QMessageBox::AcceptRole);
     QPushButton *reemplazar = caja.addButton(tr("Reemplazar todo"), QMessageBox::DestructiveRole);
@@ -790,7 +965,8 @@ void VentanaPrincipal::actualizarJsonBanco()
     QString json = m_bd.jsonEnlazado();
     if (json.isEmpty()) {
         json = QFileDialog::getSaveFileName(this, tr("JSON del banco de preguntas"),
-                                            QFileInfo(m_bd.ruta()).absolutePath() + QStringLiteral("/preguntas.json"),
+                                            m_bd.esServidor() ? QDir(m_bd.carpeta()).filePath(m_bd.nombre() + QStringLiteral(".json"))
+                                                              : QDir(m_bd.carpeta()).filePath(QStringLiteral("preguntas.json")),
                                             QStringLiteral("JSON (*.json)"), nullptr, QFileDialog::DontConfirmOverwrite);
         if (json.isEmpty())
             return;
@@ -871,7 +1047,9 @@ void VentanaPrincipal::revisarEstilo()
                                              == DialogoPregunta::Siguiente;
                               return false;
                           },
-                          m_bd.ruta(), m_temas, m_panel->idiomaExamen(), this);
+                          QDir(m_bd.carpeta()).filePath(m_bd.nombre()), m_temas, m_panel->idiomaExamen(), this);
+    if (m_bd.esServidor())
+        dialogo.ponerDescripcion(m_bd.descripcion());
     dialogo.exec();
 }
 
@@ -915,7 +1093,7 @@ void VentanaPrincipal::acercaDe()
                     "<p>Base de datos: <tt>%2</tt></p><p>Configuración: <tt>%3</tt></p>"
                     "<p>Hecho con Qt %4, que se distribuye con la licencia LGPL v3: sus avisos y su texto van en la "
                     "carpeta «licencias» del programa.</p>")
-                     .arg(versionYCompilacion().toHtmlEscaped(), QDir::toNativeSeparators(m_bd.ruta()).toHtmlEscaped(),
+                     .arg(versionYCompilacion().toHtmlEscaped(), m_bd.descripcion().toHtmlEscaped(),
                           QDir::toNativeSeparators(QSettings().fileName()).toHtmlEscaped(), QString::fromLatin1(qVersion())));
     caja.setStandardButtons(QMessageBox::Ok);
     //: Botón del diálogo «Acerca de»: abre el de Qt, con su versión y su licencia
@@ -936,8 +1114,17 @@ void VentanaPrincipal::acercaDe()
 
 void VentanaPrincipal::recargarDatos(int seleccionarId)
 {
-    m_temas = m_bd.temas();
-    m_preguntas = m_bd.preguntas();
+    bool temasLeidos = false, preguntasLeidas = false;
+    const QVector<Tema> temas = m_bd.temas(&temasLeidos);
+    const QVector<Pregunta> preguntas = m_bd.preguntas(&preguntasLeidas);
+    if (!temasLeidos || !preguntasLeidas) {
+        // Con un servidor, se ha perdido la conexión y no se ha podido volver a conectar: se sigue viendo lo que había,
+        // y se volverá a intentar con el siguiente cambio.
+        statusBar()->showMessage(tr("No se ha podido leer el banco: %1").arg(m_bd.ultimoError()));
+        return;
+    }
+    m_temas = temas;
+    m_preguntas = preguntas;
 
     m_banco->ponerDatos(m_temas, m_preguntas);
     m_panel->ponerDatos(m_temas, m_preguntas);
@@ -950,7 +1137,7 @@ void VentanaPrincipal::recargarDatos(int seleccionarId)
         verificadas += p.verificada ? 1 : 0;
     }
     statusBar()->showMessage(tr("Base de datos: %1  ·  %2 temas, %3 preguntas (%4 activas, %5 verificadas)")
-                                 .arg(QDir::toNativeSeparators(m_bd.ruta()))
+                                 .arg(m_bd.descripcion())
                                  .arg(m_temas.size()).arg(m_preguntas.size()).arg(activas).arg(verificadas));
     comprobarJson();
 }
@@ -972,13 +1159,37 @@ void VentanaPrincipal::guardarConfiguracion()
     QSettings s;
     s.setValue(kClaveGeometria, saveGeometry());
     m_panel->guardarConfiguracion();
-    if (m_bd.abierta())
-        m_bd.guardarOpciones(opcionesDelBanco());
+    if (!m_bd.abierta())
+        return;
+    // Solo las que han cambiado en esta ventana desde que se leyeron: en un banco de un servidor, otra persona puede
+    // haber cambiado otras mientras tanto. Se comparan como en el JSON en el que se guardan (un número entero leído de él
+    // es un double; una lista de textos, una lista de valores). Las que se leyeron y la ventana ya no tiene (las de una
+    // versión anterior, ya convertidas) se quitan.
+    const auto igual = [](const QVariant &a, const QVariant &b) { return QJsonValue::fromVariant(a) == QJsonValue::fromVariant(b); };
+    const QVariantMap mias = opcionesDelBanco();
+    QVariantMap enElBanco = m_bd.opciones();
+    bool cambian = false;
+    for (auto it = m_opcionesLeidas.cbegin(); it != m_opcionesLeidas.cend(); ++it)
+        if (!mias.contains(it.key()) && enElBanco.remove(it.key()) > 0)
+            cambian = true;
+    for (auto it = mias.cbegin(); it != mias.cend(); ++it) {
+        const bool cambiada = !m_opcionesLeidas.contains(it.key()) || !igual(m_opcionesLeidas.value(it.key()), it.value());
+        if (cambiada && (!enElBanco.contains(it.key()) || !igual(enElBanco.value(it.key()), it.value()))) {
+            enElBanco.insert(it.key(), it.value());
+            cambian = true;
+        }
+    }
+    if (cambian)
+        m_bd.guardarOpciones(enElBanco);
+    m_opcionesLeidas = mias;
 }
 
 QVariantMap VentanaPrincipal::opcionesDelBanco() const
 {
     QVariantMap opciones = m_panel->opciones();
+    // Las carpetas de un banco de un servidor son las de cada ordenador: se quedan en su configuración.
+    if (m_bd.esServidor())
+        return opciones;
     const QDir carpetaBanco = QFileInfo(m_bd.ruta()).absoluteDir();
     QSettings s;
     for (const QString &clave : kCarpetasDelBanco) {
@@ -994,6 +1205,8 @@ QVariantMap VentanaPrincipal::opcionesDelBanco() const
 void VentanaPrincipal::aplicarOpcionesDelBanco(const QVariantMap &opciones, bool carpetasPropias)
 {
     m_panel->aplicarOpciones(opciones);
+    if (m_bd.esServidor())
+        return;
     // Las carpetas, en la configuración, que es donde las buscan los diálogos.
     const QDir carpetaBanco = QFileInfo(m_bd.ruta()).absoluteDir();
     QSettings s;

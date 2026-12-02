@@ -23,6 +23,9 @@ public:
     // de sus preguntas (BaseDatos::idioma()), que dice qué pautas se comprueban.
     DialogoEstilo(std::function<QVector<Pregunta>()> preguntas, std::function<bool(int)> editar, const QString &banco,
                   const QVector<Tema> &temas = {}, const QString &idioma = QStringLiteral("es"), QWidget *parent = nullptr);
+    // Cómo se nombra el banco en el informe guardado, si no es por la ruta de 'banco' (el de un servidor: ahí, 'banco'
+    // solo dice dónde y con qué nombre se propone guardarlo).
+    void ponerDescripcion(const QString &descripcion) { m_descripcion = descripcion; }
 
 private slots:
     void rellenar();
@@ -33,6 +36,7 @@ private:
     std::function<QVector<Pregunta>()> m_preguntas;
     std::function<bool(int)> m_editar;
     QString m_banco;
+    QString m_descripcion;
     QVector<Tema> m_temas;
     QString m_idioma;
     QComboBox *m_parte;

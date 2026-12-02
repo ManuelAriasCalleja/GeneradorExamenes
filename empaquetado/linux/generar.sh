@@ -50,7 +50,7 @@ for img in "${DISTROS[@]}"; do
     linea=$(grep -E "^$e " "$T/registros/$e.log" || true)
     echo "${linea:-$e: sin resultado}"
     case "$linea" in
-        *"faltan=[] comprobar=0 ventana=si sigue_abierto=si banco_creado=si lanzador=si"*) ;;
+        *"faltan=[] comprobar=0 postgresql=0 ventana=si sigue_abierto=si banco_creado=si lanzador=si"*) ;;
         *) fallos=$((fallos + 1)) ;;
     esac
 done

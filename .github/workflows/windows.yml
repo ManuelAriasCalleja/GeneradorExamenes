@@ -51,7 +51,8 @@ jobs:
       - name: Preparar el paquete
         run: cmake --build build --target paquete
 
-      # Los avisos y textos de las licencias: los de Qt y, en terceros, los del MinGW.
+      # Los avisos y textos de las licencias: los de Qt y, en terceros, los del MinGW y los de libpq y sus DLL (las del
+      # PostgreSQL de la máquina de GitHub, en PGBIN; ver cmake/libpq_windows.cmake).
       - name: Comprobar las licencias
         shell: pwsh
         run: |
@@ -60,7 +61,20 @@ jobs:
             if (-not (Test-Path "$licencias\$f")) { throw "Falta $f en el paquete" }
           }
           if (-not (Test-Path "$licencias\terceros\mingw")) { throw "Faltan las licencias del MinGW en el paquete" }
+          if (-not (Test-Path 'build\paquete\GeneradorExamenes\libpq.dll')) { throw "Falta libpq.dll en el paquete (PGBIN: $env:PGBIN)" }
+          if (-not (Test-Path "$licencias\terceros\PostgreSQL.txt")) { throw "Falta la licencia de PostgreSQL en el paquete" }
           Get-ChildItem -Recurse -File "$licencias\terceros" | Select-Object -ExpandProperty FullName
+
+      # Que el programa del paquete cargue el controlador de PostgreSQL solo con lo que lleva: sin el PostgreSQL ni el
+      # Qt de la máquina en el PATH. (La biblioteca de Visual C++ sí está en esta máquina: ver LEEME_windows.txt.)
+      - name: Comprobar el controlador de PostgreSQL
+        shell: pwsh
+        run: |
+          Get-ChildItem build\paquete\GeneradorExamenes\*.dll | Select-Object -ExpandProperty Name
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $p = Start-Process -FilePath build\paquete\GeneradorExamenes\GeneradorExamenes.exe -ArgumentList '--postgresql' `
+                             -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "El programa del paquete no carga el controlador de PostgreSQL" }
 
       - name: Guardar el paquete
         uses: actions/upload-artifact@v7

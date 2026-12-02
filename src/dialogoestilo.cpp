@@ -153,7 +153,8 @@ void DialogoEstilo::guardar()
     if (ruta.isEmpty())
         return;
     QString texto = tr("Revisión de estilo del banco %1 (%2)\n%3\n\n")
-                        .arg(QDir::toNativeSeparators(m_banco), QDate::currentDate().toString(Qt::ISODate), m_resumen->text());
+                        .arg(m_descripcion.isEmpty() ? QDir::toNativeSeparators(m_banco) : m_descripcion,
+                             QDate::currentDate().toString(Qt::ISODate), m_resumen->text());
     for (int i = 0; i < m_arbol->topLevelItemCount(); ++i) {
         const QTreeWidgetItem *pregunta = m_arbol->topLevelItem(i);
         texto += pregunta->text(0) + QLatin1Char('\n');

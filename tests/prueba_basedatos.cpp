@@ -366,7 +366,7 @@ private slots:
 
         // Solo la verificación, sin tocar lo demás; de una o de varias.
         const int id = bd.preguntas().at(1).id;
-        QVERIFY(bd.guardarVerificacion(id, true, {QStringLiteral("Otra Persona")}));
+        QVERIFY(verificar(bd, id, true, {QStringLiteral("Otra Persona")}));
         QCOMPARE(bd.preguntas().at(1).verificadores, QStringList{QStringLiteral("Otra Persona")});
         QCOMPARE(bd.preguntas().at(1).enunciado, bancoInventado(2, 3).at(1).enunciado);
         QVector<Pregunta> varias = bd.preguntas().mid(2, 2);
@@ -399,7 +399,7 @@ private slots:
         BaseDatos origen;
         QVERIFY2(abrirConBanco(origen, 2, 3), qPrintable(origen.ultimoError()));
         QVERIFY(origen.anadirVerificador(QStringLiteral("Sin Preguntas")));
-        QVERIFY(origen.guardarVerificacion(origen.preguntas().first().id, true, {QStringLiteral("Persona Uno")}));
+        QVERIFY(verificar(origen, origen.preguntas().first().id, true, {QStringLiteral("Persona Uno")}));
         const QString json = m_dir.filePath(QStringLiteral("verificacion.json"));
         QVERIFY(origen.exportarJson(json));
         {
@@ -423,7 +423,7 @@ private slots:
 
         // Un JSON que no dice la verificación (escrito a mano o por una IA): las que no cambian la conservan, y las que
         // cambian quedan sin verificar; tampoco es una diferencia con el banco.
-        QVERIFY(destino.guardarVerificacion(destino.preguntas().at(1).id, true, {QStringLiteral("Persona Uno")}));
+        QVERIFY(verificar(destino, destino.preguntas().at(1).id, true, {QStringLiteral("Persona Uno")}));
         QVERIFY(cambiarJson(json, [](QJsonObject &raiz) {
             raiz.remove(QStringLiteral("verificadores"));
             QJsonArray temas = raiz.value(QStringLiteral("temas")).toArray();
@@ -444,7 +444,7 @@ private slots:
         }));
         QCOMPARE(destino.diferenciasConJson(json), QStringList{QStringLiteral("1 pregunta distinta: T1-2")});
         for (bool reemplazar : {false, true}) {
-            QVERIFY(destino.guardarVerificacion(destino.preguntas().at(1).id, true, {QStringLiteral("Persona Uno")}));
+            QVERIFY(verificar(destino, destino.preguntas().at(1).id, true, {QStringLiteral("Persona Uno")}));
             QVERIFY(destino.importarJson(json, reemplazar) > 0);
             const QVector<Pregunta> despues = destino.preguntas();
             QVERIFY2(despues.at(0).verificada, reemplazar ? "reemplazando" : "actualizando");
@@ -455,9 +455,9 @@ private slots:
         }
         // Un JSON de antes de verificar una pregunta (dice que no lo está): si no ha cambiado, la verificación se
         // conserva. Importar nunca la quita.
-        QVERIFY(destino.guardarVerificacion(destino.preguntas().at(1).id, true, {}));
+        QVERIFY(verificar(destino, destino.preguntas().at(1).id, true, {}));
         QVERIFY(destino.exportarJson(json));
-        QVERIFY(destino.guardarVerificacion(destino.preguntas().at(2).id, true, {QStringLiteral("Persona Uno")}));
+        QVERIFY(verificar(destino, destino.preguntas().at(2).id, true, {QStringLiteral("Persona Uno")}));
         QCOMPARE(destino.diferenciasConJson(json), QStringList{QStringLiteral("1 pregunta distinta: T1-3")});
         for (bool reemplazar : {false, true}) {
             ResumenVerificacion resumen;
@@ -520,12 +520,12 @@ private slots:
         // persona. En el trabajo se corrige otra y se verifica una que en casa no.
         const QVector<Pregunta> enCasa = casa.preguntas();
         for (int i : {0, 1, 2})
-            QVERIFY(casa.guardarVerificacion(enCasa.at(i).id, true, {QStringLiteral("Persona Uno")}));
+            QVERIFY(verificar(casa, enCasa.at(i).id, true, {QStringLiteral("Persona Uno")}));
         Pregunta corregida = casa.preguntas().at(2);
         corregida.enunciado = QStringLiteral("Enunciado inventado, corregido en casa:");
         QVERIFY(casa.guardarPregunta(corregida));
-        QVERIFY(trabajo.guardarVerificacion(trabajo.preguntas().at(1).id, true, {QStringLiteral("Otra Persona")}));
-        QVERIFY(trabajo.guardarVerificacion(trabajo.preguntas().at(4).id, true, {QStringLiteral("Otra Persona")}));
+        QVERIFY(verificar(trabajo, trabajo.preguntas().at(1).id, true, {QStringLiteral("Otra Persona")}));
+        QVERIFY(verificar(trabajo, trabajo.preguntas().at(4).id, true, {QStringLiteral("Otra Persona")}));
         QVERIFY(casa.exportarJson(json));
         Pregunta nueva = casa.preguntas().at(0);
         nueva.id = 0;
@@ -1087,6 +1087,142 @@ private slots:
         QCOMPARE(bd.repartos().size(), 1);
         QCOMPARE(bd.repartos().first().preguntas, (QMap<int, int>{{1, 1}, {3, 3}}));
         QCOMPARE(bd.ultimoReparto(), (QMap<int, int>{{1, 1}, {3, 3}}));
+    }
+
+    // Un banco de la versión 5 del esquema (el de la versión 1.3 del programa) gana la revisión de las preguntas.
+    void bancoSinRevisionesSePoneAlDia()
+    {
+        const QString ruta = m_dir.filePath(QStringLiteral("sin_revisiones.db"));
+        {
+            BaseDatos bd;
+            QVERIFY(bd.abrir(ruta));
+            QVERIFY(llenarBaseDatos(bd, 2, bancoInventado(2, 3)));
+        }
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("version5"));
+            db.setDatabaseName(ruta);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY2(q.exec(QStringLiteral("ALTER TABLE preguntas DROP COLUMN revision")), qPrintable(q.lastError().text()));
+            QVERIFY(q.exec(QStringLiteral("PRAGMA user_version = 5")));
+        }
+        QSqlDatabase::removeDatabase(QStringLiteral("version5"));
+        BaseDatos bd;
+        QVERIFY2(bd.abrir(ruta), qPrintable(bd.ultimoError()));
+        for (const Pregunta &p : bd.preguntas())
+            QCOMPARE(p.revision, 1);
+        Pregunta p = bd.preguntas().first();
+        p.notas = QStringLiteral("Cambiada.");
+        QVERIFY(bd.guardarPregunta(p));
+        QCOMPARE(p.revision, 2);
+    }
+
+    // Dos programas con el mismo fichero (o dos personas con el mismo banco de un servidor): lo que una cambia mientras
+    // la otra lo tiene abierto no se pisa.
+    void cambiosDeOtraPersona()
+    {
+        const QString ruta = m_dir.filePath(QStringLiteral("compartido.db"));
+        BaseDatos una, otra;
+        QVERIFY(una.abrir(ruta));
+        QVERIFY(llenarBaseDatos(una, 2, bancoInventado(2, 3)));
+        QVERIFY(otra.abrir(ruta));
+        Pregunta deUna = una.preguntas().first();
+        Pregunta deOtra = otra.preguntas().first();
+        QCOMPARE(deUna.revision, 1);
+
+        deOtra.enunciado = QStringLiteral("Cambiado por otra persona:");
+        QVERIFY(otra.guardarPregunta(deOtra));
+        QCOMPARE(deOtra.revision, 2);
+        deUna.notas = QStringLiteral("Nota de una persona.");
+        QVERIFY(!una.guardarPregunta(deUna));
+        QVERIFY(una.conflicto());
+        QVERIFY(una.ultimoError().contains(deUna.codigoCompleto()));
+        QCOMPARE(una.preguntas().first().enunciado, QStringLiteral("Cambiado por otra persona:"));
+        // Sin revisión (lo que viene de un JSON) no se comprueba.
+        Pregunta deUnJson = deUna;
+        deUnJson.revision = 0;
+        QVERIFY(una.guardarPregunta(deUnJson));
+        QVERIFY(!una.conflicto());
+        QCOMPARE(deUnJson.revision, 3);
+
+        // La verificación, igual: lo verificado ya no es lo que hay.
+        Pregunta aVerificar = otra.preguntas().first();
+        QCOMPARE(aVerificar.revision, 3);
+        deUnJson.correcta = (deUnJson.correcta + 1) % 4;
+        QVERIFY(una.guardarPregunta(deUnJson));
+        aVerificar.verificada = true;
+        aVerificar.verificadores = {QStringLiteral("Persona Dos")};
+        QVERIFY(!otra.guardarVerificacion(aVerificar));
+        QVERIFY(otra.conflicto());
+        QVERIFY(!otra.preguntas().first().verificada);
+        // Varias de una vez: si alguna ha cambiado, ninguna, y se dice cuál.
+        QVector<Pregunta> varias = otra.preguntas().mid(0, 3);
+        for (Pregunta &p : varias)
+            p.verificada = true;
+        Pregunta segunda = una.preguntas().at(1);
+        segunda.revisar = true;
+        QVERIFY(una.guardarPregunta(segunda));
+        QVERIFY(!otra.guardarVerificaciones(varias));
+        QVERIFY(otra.conflicto());
+        QVERIFY(otra.ultimoError().contains(segunda.codigoCompleto()));
+        QVERIFY(!otra.preguntas().at(2).verificada);
+        varias = otra.preguntas().mid(0, 3);
+        for (Pregunta &p : varias)
+            p.verificada = true;
+        QVERIFY(otra.guardarVerificaciones(varias));
+        QCOMPARE(varias.at(0).revision, otra.preguntas().at(0).revision);
+
+        // Cambiar el nombre de quien las ha verificado cambia lo que se ve de ellas.
+        QVERIFY(otra.anadirVerificador(QStringLiteral("Persona Tres")));
+        Pregunta conPersona = una.preguntas().at(3);
+        QVERIFY(verificar(una, conPersona.id, true, {QStringLiteral("Persona Tres")}));
+        QVERIFY(una.pregunta(conPersona.id, &conPersona));
+        QVERIFY(otra.cambiarNombreVerificador(QStringLiteral("Persona Tres"), QStringLiteral("Persona Cuatro")));
+        conPersona.verificadores << QStringLiteral("Persona Uno");
+        QVERIFY(!una.guardarVerificacion(conPersona));
+        QVERIFY(una.conflicto());
+
+        // Una que otra persona ha borrado.
+        Pregunta borrada = una.preguntas().last();
+        QVERIFY(otra.borrarPregunta(borrada.id));
+        borrada.notas = QStringLiteral("Ya no está.");
+        QVERIFY(!una.guardarPregunta(borrada));
+        QVERIFY(una.conflicto());
+        QVERIFY(!una.pregunta(borrada.id, &borrada));
+
+        // Un tema que otra persona ha borrado.
+        QVector<Tema> temas = una.temas();
+        QVector<Tema> quedan = otra.temas().mid(0, 1);
+        QVERIFY(otra.guardarTemas(quedan, {otra.temas().at(1).id}));
+        temas[1].titulo = QStringLiteral("Otro título");
+        QVERIFY(!una.guardarTemas(temas, {}));
+        QVERIFY(una.conflicto());
+        QCOMPARE(una.temas().size(), 1);
+    }
+
+    // Un banco se copia entero en otro vacío (es lo que lo pasa de un fichero a un servidor y al revés).
+    void copiarUnBanco()
+    {
+        BaseDatos origen, destino;
+        QVERIFY(origen.abrir(m_dir.filePath(QStringLiteral("copiar_origen.db"))));
+        QVERIFY2(llenarDeTodo(origen), qPrintable(origen.ultimoError()));
+        QVERIFY(origen.borrarPregunta(origen.preguntas().at(2).id));
+        QVERIFY(origen.enlazarJson(m_dir.filePath(QStringLiteral("copiar_origen.json"))));
+        QVERIFY(destino.abrir(m_dir.filePath(QStringLiteral("copiar_destino.db"))));
+        QVERIFY(destino.vacio());
+        QVERIFY2(origen.copiarEn(destino), qPrintable(origen.ultimoError()));
+        QVERIFY(!destino.vacio());
+        QCOMPARE(volcado(destino), volcado(origen));
+        QVERIFY(destino.jsonEnlazado().isEmpty());   // va con el sitio del banco
+        // Otra vez no: ya no está vacío.
+        QVERIFY(!origen.copiarEn(destino));
+        QCOMPARE(volcado(destino), volcado(origen));
+        // Las claves siguen por donde iban.
+        Pregunta nueva = destino.preguntas().first();
+        nueva.id = 0;
+        nueva.numero = 77;
+        QVERIFY(destino.guardarPregunta(nueva));
+        QVERIFY(nueva.id > origen.preguntas().last().id);
     }
 };
 

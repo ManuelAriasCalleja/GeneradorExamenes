@@ -13,6 +13,11 @@ Generador de exámenes tipo test
 4. Para ver cómo se usa, pulse F1 o abra Ayuda → Manual de uso. El idioma del programa (castellano o inglés) se
    cambia en Editar → Idioma.
 
+El banco también puede estar en un servidor PostgreSQL, para trabajar en él varias personas a la vez (Archivo →
+Conectarse a un banco en un servidor). El programa lleva lo que necesita para ello, salvo la biblioteca de Visual C++
+de Microsoft, que tienen casi todos los Windows: si al conectarse dice que falta el controlador de PostgreSQL,
+instale el «Microsoft Visual C++ Redistributable» (x64) desde la página de Microsoft.
+
 La ruta del último banco abierto y las opciones se guardan en %APPDATA%\UNED\GeneradorExamenes.ini.
 Para pasar a una versión nueva, borre esta carpeta y descomprima la nueva: la configuración se conserva.
 
@@ -23,5 +28,7 @@ English
 Unzip the whole GeneradorExamenes folder and open GeneradorExamenes.exe (if Windows warns about an unknown
 publisher, click "More info" and then "Run anyway"). The program asks for a question bank (a .db file) or
 creates a new one; no questions come with it. It starts in the language of the system if it is English or
-Spanish; to change it, use Editar → Idioma (Edit → Language). The user manual is under F1. The program uses Qt,
+Spanish; to change it, use Editar → Idioma (Edit → Language). The user manual is under F1. To connect to a bank on a
+PostgreSQL server, the program needs Microsoft's Visual C++ library, which almost every Windows has: if it says that
+the PostgreSQL driver is missing, install the "Microsoft Visual C++ Redistributable" (x64). The program uses Qt,
 under the LGPL v3: the license notices and texts are in the licencias folder.
